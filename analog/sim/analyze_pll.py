@@ -5,6 +5,8 @@ from spicelib import crossings
 import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
 fn = sys.argv[1]; fref = float(sys.argv[2]) if len(sys.argv) > 2 else 25e6; N = float(sys.argv[3]) if len(sys.argv) > 3 else 32
 title = sys.argv[4] if len(sys.argv) > 4 else fn
+# the locked-state statistics start this long after the lock time (s)
+settle = float(sys.argv[5]) if len(sys.argv) > 5 else 1e-6
 d = np.loadtxt(fn)
 t, ck, vcv, ref, fb, up, dn, idd = d.T[:8]
 vdd = 3.3
@@ -18,7 +20,7 @@ ftarget = N*fref
 # lock time: last time |fs-ftarget| > 0.1%
 bad = np.where(np.abs(fs/ftarget - 1) > 1e-3)[0]
 tlock = ts[bad[-1]] if len(bad) else ts[0]
-locked = tm > tlock + 1e-6
+locked = tm > tlock + settle
 rc = crossings(t, ref, vdd/2); fc = crossings(t, fb, vdd/2)
 # static phase error between ref and fb edges (last 50)
 k = min(len(rc), len(fc))
@@ -37,7 +39,7 @@ if locked.sum() > 100:
     sl, ic = np.linalg.lstsq(A, tl, rcond=None)[0]
     tie = tl - (sl*nidx + ic)
     print(f"  TIE rms {tie.std()*1e12:.3f} ps  pk-pk {np.ptp(tie)*1e12:.2f} ps")
-    vl = vcv[t > tlock + 1e-6]
+    vl = vcv[t > tlock + settle]
     print(f"  vcv mean {vl.mean():.4f} V  ripple pk-pk {np.ptp(vl)*1e3:.3f} mV")
     print(f"  ref->fb static phase error {pe.mean()*1e12:.1f} ps (std {pe.std()*1e12:.2f} ps)")
     print(f"  supply current {-idd[t > tlock].mean()*1e3:.2f} mA")
