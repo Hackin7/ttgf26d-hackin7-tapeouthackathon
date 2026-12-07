@@ -13,7 +13,7 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "PL_TARGET_DENSITY_PCT": 60,
+  "PL_TARGET_DENSITY_PCT": 72,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
@@ -32,6 +32,41 @@
   "CLOCK_PORT": "clk",
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
+
+  "//": "---- PLL hard macros ----------------------------------------------------------",
+  "//": "hackin7_pll_analog: full-custom VCO, /2, charge pump, loop filter (analog/layout).",
+  "//": "hackin7_pll_dig: fast digital (prescaler, MASH, PFD, output channels), timed at 714 MHz, built",
+  "//": "with the 3.3 V gf180mcu_as_sc_mcu7t3v3 cells (hard/pll_dig/harden.sh).",
+  "//": "Both sit on the bottom edge, analog on the left mirrored (FN) so its pins face east",
+  "//": "towards pll_dig, whose up/dn/ckv pins are at the same heights. The glue logic",
+  "//": "(I2C, registers, frequency counter) is placed in the band above them.",
+  "MACROS": {
+    "hackin7_pll_analog": {
+      "instances": { "u_pll_analog": { "location": [3.92, 11.2], "orientation": "FN" } },
+      "gds": ["dir::../macros/hackin7_pll_analog/hackin7_pll_analog.gds"],
+      "lef": ["dir::../macros/hackin7_pll_analog/hackin7_pll_analog.lef"],
+      "vh": ["dir::pll_analog_bb.v"]
+    },
+    "hackin7_pll_dig": {
+      "instances": { "u_pll_dig": { "location": [138.88, 11.2], "orientation": "N" } },
+      "gds": ["dir::../macros/hackin7_pll_dig/hackin7_pll_dig.gds"],
+      "lef": ["dir::../macros/hackin7_pll_dig/hackin7_pll_dig.lef"],
+      "vh": ["dir::pll_dig_bb.v"],
+      "nl": ["dir::../macros/hackin7_pll_dig/hackin7_pll_dig.nl.v"],
+      "pnl": ["dir::../macros/hackin7_pll_dig/hackin7_pll_dig.pnl.v"],
+      "lib": { "*": ["dir::../macros/hackin7_pll_dig/hackin7_pll_dig.lib"] }
+    }
+  },
+  "//": "Top-level Metal4 power straps drop vias onto the macros' Metal3 power stripes.",
+  "PDN_MACRO_CONNECTIONS": ["u_pll_analog VPWR VGND vdd vss", "u_pll_dig VPWR VGND VDD VSS"],
+  "PDN_HORIZONTAL_LAYER": "Metal3",
+  "//": "Standard-cell rows stop 5 um beside / 3 um above the macros (the power straps reach the",
+  "//": "same rows). The macros sit one row up so a full-width row survives below them: the",
+  "//": "detailed placer builds its grid from the row extent and rejects macros outside it.",
+  "FP_MACRO_HORIZONTAL_HALO": 5,
+  "FP_MACRO_VERTICAL_HALO": 3,
+  "PDN_HORIZONTAL_HALO": 5,
+  "PDN_VERTICAL_HALO": 3,
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
   "//": "!!! DO NOT CHANGE ANYTHING BELOW THIS POINT !!!",

@@ -24,3 +24,6 @@ analog/layout/build/
 analog/**/*_drc.xml
 __pycache__/
 analog/sim/pll_analog_pex_ports.spice
+
+# local copy of tt-support-tools used for hardening
+/tt/
