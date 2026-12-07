@@ -1,15 +1,17 @@
 #!/bin/bash
-# Full analog macro flow: place & route, DRC, LVS, parasitic extraction.
+# Full analog macro flow: place & route, netlists, DRC, LVS, parasitic extraction.
 set -e
 cd "$(dirname "$0")"
 python3 pnr.py
+# simulation netlist and schematics, both generated from analog/scripts/pll_design.py
+python3 ../scripts/gen_spice.py
+python3 ../scripts/gen_xschem.py
 python3 drc.py build/hackin7_pll_analog.gds hackin7_pll_analog
 python3 lvs.py
-mkdir -p build/pex
-(cd build/pex && PDK_ROOT=${PDK_ROOT:-/root/pdk} GDS=$PWD/../hackin7_pll_analog_pex.gds TOP=hackin7_pll_analog \
-  OUT=$PWD/hackin7_pll_analog_pex.spice PEX=1 magic -dnull -noconsole \
-  -rcfile ${PDK_ROOT:-/root/pdk}/gf180mcuD/libs.tech/magic/gf180mcuD.magicrc ../../extract.tcl > magic.log 2>&1)
-echo "PEX netlist: build/pex/hackin7_pll_analog_pex.spice"
+# the simulation netlist must be the circuit LVS checked (the xschem netlist)
+python3 ../scripts/gen_spice.py build/lvs/pll_analog_lvs.spice --lvs
+python3 ../scripts/cmp_netlists.py build/lvs/pll_analog_lvs.spice ../spice/xschem/pll_analog.spice
+python3 lvs.py --pex
 # views used by the Tiny Tapeout top-level flow (src/config.json MACROS)
 OUT=../../macros/hackin7_pll_analog
 mkdir -p $OUT
