@@ -1,6 +1,6 @@
 # Tiny Tapeout project information
 project:
-  title:        "Fractional-N PLL 500MHz-1.5GHz"      # Project title
+  title:        "Fractional-N PLL 300MHz-1.25GHz"      # Project title
   author:       "Hackin7"      # Your name
   discord:      "Hackin7"      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
   description:  "Fractional-N PLL (MASH-1-1-1 SDM, /2/3 prescaler, analog CP+VCO with /2) with 4 phase-controlled clock outputs, I2C control, frequency counter and lock detect"      # One line description of what your project does
