@@ -30,13 +30,19 @@ def run(netlist, timeout=1800, data=None):
 
     Returns (values, log): `name = value` lines printed by the netlist (including @device
     parameters).  With data= the name of the file a `wrdata` in the netlist writes, returns
-    (array, log) instead and raises RuntimeError if ngspice did not write it."""
+    (array, log) instead and raises RuntimeError if ngspice did not write it.
+
+    ngspice's output goes to files in the scratch directory while it runs, so a long
+    transient can be followed: its progress lines (`Reference value : <time>`) end in
+    carriage returns, e.g.  for f in /tmp/ngspice_*/stdout.txt; do tr '\\r' '\\n' < $f | tail -1; done"""
     with tempfile.TemporaryDirectory(prefix='ngspice_') as tmp:
         path = os.path.join(tmp, 'bench.sp')
         with open(path, 'w') as f:
             f.write(netlist)
-        p = subprocess.run(['ngspice', '-b', path], cwd=tmp, capture_output=True, text=True, timeout=timeout)
-        out = p.stdout + p.stderr
+        streams = [os.path.join(tmp, n) for n in ('stdout.txt', 'stderr.txt')]
+        with open(streams[0], 'w') as so, open(streams[1], 'w') as se:
+            subprocess.run(['ngspice', '-b', path], cwd=tmp, stdout=so, stderr=se, timeout=timeout)
+        out = ''.join(open(s).read() for s in streams)
         if data is not None:
             fn = os.path.join(tmp, data)
             if not os.path.exists(fn):
