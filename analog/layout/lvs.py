@@ -10,8 +10,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ANALOG = os.path.dirname(HERE)
 PDK = os.environ.get("PDK_ROOT", "/root/pdk")
 IMAGE = "ghcr.io/librelane/librelane:3.0.14"
-gds = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "build", "pll_analog.gds"))
-top = sys.argv[2] if len(sys.argv) > 2 else "pll_analog"
+gds = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "build", "hackin7_pll_analog.gds"))
+top = sys.argv[2] if len(sys.argv) > 2 else "hackin7_pll_analog"
 work = os.path.join(HERE, "build", "lvs")
 os.makedirs(work, exist_ok=True)
 ext = os.path.join(work, f"{top}_ext.spice")
@@ -36,6 +36,7 @@ r = subprocess.run(["docker", "run", "--rm", "-v", "/home/user:/home/user", "-v"
 txt = open(rep).read() if os.path.exists(rep) else ""
 for ln in r.stdout.splitlines()[-12:]:
     print(ln)
-ok = "Circuits match uniquely" in txt and "Netlists do not match" not in txt
+ok = ("Circuits match uniquely" in txt and "Netlists do not match" not in txt
+      and "failed pin matching" not in txt and "property errors" not in txt)
 print("LVS", "PASS" if ok else "FAIL", "->", rep)
 sys.exit(0 if ok else 1)

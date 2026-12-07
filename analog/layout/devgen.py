@@ -112,9 +112,11 @@ class Lib:
 
     # ------------------------------------------------------------------ MOS
     def mos(self, name, kind, w, l, nf=1, s_rail=False, d_rail=False, gd=False, sd_rail=False,
-            gate_bar=False, wf=None, height=ROW_H):
+            gate_bar=False, wf=None, height=ROW_H, g_rail=False, cell_w=None):
         """kind 'n' or 'p'.  s_rail: source strips to bottom rail.  d_rail: drain strips to top rail.
-        sd_rail: all S/D strips to bottom rail (MOS capacitor).  gd: gate shorted to drain."""
+        sd_rail: all S/D strips to bottom rail (MOS capacitor).  gd: gate shorted to drain.
+        g_rail (with sd_rail + gate_bar): gate bar strapped to the top rail -> supply decap.
+        cell_w: pad the cell to this width (rails/taps run across it)."""
         if wf is None:
             wf = w / nf
         wf = snap(wf)
@@ -124,6 +126,9 @@ class Lib:
         lact = snap(nf * l + (nf - 1) * 0.52 + 0.88)
         right = 0.43 if kind == "p" else 0.30
         cw = up(ax + lact + right)
+        if cell_w is not None:
+            assert cell_w >= cw - 1e-6, (name, cell_w, cw)
+            cw = up(cell_w)
         c = Cell(self, name, cw, height)
         self._rails(c, kind)
         h = c.h
@@ -172,7 +177,13 @@ class Lib:
                 c.box("m1", x0, cbot - 0.06, x1, dbar[3])
         if not (sd_rail or s_rail):
             c.pin("S", "m1", *sbar)
-        if gate_bar:
+        if gate_bar and g_rail:
+            c.box("m1", gpad[0], a1 + 0.22, ax + lact - 0.065, h - 0.3)
+            c.box("m1", *gpad)
+            for fx in fingers:
+                c.contacts_row(fx + 0.07, fx + l - 0.07, a1 + 0.29, a1 + 0.51)
+            assert sd_rail
+        elif gate_bar:
             # M1 gate strap along the poly bar with contacts over every finger
             c.pin("G", "m1", gpad[0], a1 + 0.22, ax + lact - 0.065, a1 + 0.56)
             c.box("m1", *gpad)
@@ -188,6 +199,24 @@ class Lib:
                 c.pin("D", "m1", *dbar)
         c.kind = kind
         self.cells[name] = c
+        return c
+
+    # ------------------------------------------------------------------ decap
+    def decap(self, name, kind, width, l=2.0):
+        """vdd-vss MOS decoupling capacitor filling a row gap of the given width
+        (N row: NMOS, gate = vdd; P row: PMOS, gate = vss).  Falls back to a plain
+        filler when the gap is too narrow."""
+        width = up(width)
+        right = 0.43 if kind == "p" else 0.30
+        nf = int((width - 0.72 - right - 0.88 + 0.52) // (l + 0.52))
+        if nf < 1:
+            c = self.filler(name, kind, width)
+            c.decap = None
+            return c
+        wf = snap(ROW_H - RAIL - 0.79 - A0 - 0.005)
+        c = self.mos(name, kind, wf * nf, l, nf, sd_rail=True, gate_bar=True, g_rail=True,
+                     wf=wf, cell_w=width)
+        c.decap = (nf, wf, l)
         return c
 
     # ------------------------------------------------------------------ filler

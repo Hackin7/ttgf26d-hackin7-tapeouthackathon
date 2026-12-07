@@ -12,6 +12,7 @@ Place & route of the pll_analog macro.
 
 usage: pnr.py [--no-route]
 """
+import json
 import os
 import subprocess
 import sys
@@ -28,7 +29,8 @@ BUILD = os.path.join(HERE, "build")
 PDK = os.environ.get("PDK_ROOT", "/root/pdk")
 TLEF = f"{PDK}/gf180mcuD/libs.ref/gf180mcu_as_sc_mcu7t3v3/techlef/gf180mcu_as_sc_mcu7t3v3__nom.tlef"
 IMAGE = "ghcr.io/librelane/librelane:3.0.14"
-TOP = "pll_analog"
+TOP = "pll_analog"          # design (schematic) name
+MACRO = "hackin7_pll_analog"  # GDS/LEF/Verilog macro name; every GDS cell gets this prefix
 EDGE = 5.6            # end filler width (holds the M2 power straps)
 CAP_H = 14.56         # capacitor block row height
 CAP_WF = 11.7         # capacitor finger width
@@ -115,6 +117,15 @@ def filler(kind, w, height=ROW_H):
     return name
 
 
+def decap(kind, w):
+    """gap filler that is also a vdd-vss decoupling capacitor"""
+    w = up(w)
+    name = f"decap_{kind}_{int(round(w / SITE))}"
+    if name not in lib.cells:
+        lib.decap(name, kind, w)
+    return name
+
+
 def cap_cell(net_path, nf, l=10.0):
     d = DEV[net_path]
     name = f"cap_l{l:g}_f{nf}".replace(".", "p")
@@ -153,7 +164,10 @@ ROWS = [  # bottom -> top; kinds alternate n, p, n, ...; the last main row must 
     ("p", [f"XCP/{k}" for k in ("XU1p", "XU2p", "XD1p", "XD2p", "MPSW2", "MPSW1", "MPS", "MPU1", "MPU2")]
      + [("R", ["XLF/R10", "XLF/R11"]), ("R", ["XLF/R12", "XLF/R13"])]
      + [f"XCPB/{k}" for k in ("MPP", "MOFF3", "MPU0", "MPS1", "MPU1", "MPS2", "MPU2", "MPS4", "MPU4")]),
-    ("n", [f"XCPB/{k}" for k in ("MOFF2", "MNR", "MNM", "MD2", "MD1")]),
+    ("n", [f"XDIV/{k}" for k in ("MN1", "MN2", "MN3", "MN4", "MN5", "XB1n", "XB2n")]
+     + [f"XCPB/{k}" for k in ("MOFF2", "MNR", "MNM", "MD2", "MD1")]),
+    ("p", [f"XDIV/{k}" for k in ("MP1", "MP2", "MP3", "MP4", "XB1p", "XB2p")]),
+    ("n", []),    # supply decoupling only
 ]
 
 CAP_ROWS = [
@@ -197,7 +211,7 @@ def build_rows():
         xx += EDGE
         for e in seq:
             if e[0] == "fill":
-                insts.append(dict(name=f"fg_{len(insts)}", cell=filler(kind, e[1]), x=xx, y=y, pins={}))
+                insts.append(dict(name=f"fg_{len(insts)}", cell=decap(kind, e[1]), x=xx, y=y, pins={}))
                 xx += e[1]
                 continue
             nm, cell, pm = e
@@ -205,7 +219,7 @@ def build_rows():
             xx += lib.cells[cell].w
         rest = up(wmain - xx)
         assert rest >= EDGE - 1e-6, (kind, rest)
-        insts.append(dict(name=f"fe_{len(insts)}", cell=filler(kind, rest), x=xx, y=y, pins={}))
+        insts.append(dict(name=f"fe_{len(insts)}", cell=decap(kind, rest), x=xx, y=y, pins={}))
         y = snap(y + ROW_H)
     ymain = y
     # capacitor block
@@ -226,11 +240,39 @@ def build_rows():
         assert rest >= EDGE - 1e-6, ("cap", rest)
         insts.append(dict(name=f"ce_{len(insts)}", cell=filler("p", rest, CAP_H), x=xx, y=y, pins={}))
         y = snap(y + CAP_H)
+    sync_decaps()
     for path in ("XLF/MC1", "XLF/MC2", "XLF/MC3"):
         assert cnt[path] == DEV[path]["prm"]["m"], (path, cnt[path], DEV[path]["prm"]["m"])
     missing = set(DEV) - used
     assert not missing, missing
     return wmain, ymain, y
+
+
+def sync_decaps():
+    """total up the decap fillers; if the design netlist does not carry the same totals,
+    update analog/scripts/decap.json and regenerate the SPICE + xschem netlists."""
+    tot = {}
+    for it in insts:
+        c = lib.cells[it["cell"]]
+        if getattr(c, "decap", None):
+            nf, wf, l = c.decap
+            t = tot.setdefault(c.kind, dict(w=0.0, nf=0, l=l))
+            t["w"] = round(t["w"] + nf * wf, 4)
+            t["nf"] += nf
+    for k, dev in (("n", "DCN"), ("p", "DCP")):
+        used.add(dev)
+    cur = {k: (DEV[d]["prm"]["w"], DEV[d]["prm"]["nf"]) for k, d in (("n", "DCN"), ("p", "DCP")) if d in DEV}
+    new = {k: (v["w"], v["nf"]) for k, v in tot.items()}
+    if cur != new:
+        scripts = os.path.join(HERE, "..", "scripts")
+        with open(os.path.join(scripts, "decap.json"), "w") as f:
+            json.dump(tot, f, indent=1)
+            f.write("\n")
+        for g in ("gen_spice.py", "gen_xschem.py"):
+            subprocess.run([sys.executable, os.path.join(scripts, g)], check=True, capture_output=True)
+        print("decap totals changed -> updated decap.json and regenerated netlists:", tot)
+    else:
+        print("decaps:", tot)
 
 
 # ----------------------------------------------------------------------------- power
@@ -291,7 +333,7 @@ PINS = {  # name: (direction, side, approx y or x)
     "up": ("INPUT", "W", 33.0), "dn": ("INPUT", "W", 34.7), "cp_offset": ("INPUT", "W", 31.3),
     "icp0": ("INPUT", "W", 40.0), "icp1": ("INPUT", "W", 41.7), "icp2": ("INPUT", "W", 43.4),
     "pll_en": ("INPUT", "W", 26.0), "band0": ("INPUT", "W", 3.6), "band1": ("INPUT", "W", 5.3),
-    "ckv": ("OUTPUT", "W", 18.0),
+    "ckv": ("OUTPUT", "W", 54.0),
 }
 
 
@@ -434,6 +476,7 @@ def merge(W, H, pwr, pins):
         cfg.macro_layouts = [lib.ly]
         cfg.produce_cell_outlines = False
         cfg.dbu = 0.001
+        cfg.net_property_name = "net"
         opt.lefdef_config = cfg
         ly.read(routed, opt)
         top = ly.top_cells()[0]
@@ -455,21 +498,44 @@ def merge(W, H, pwr, pins):
             via_array(top, li[layer], box)
         else:
             top.shapes(li[layer]).insert(db.DBox(*box))
-    # power labels on the M3 stripes (one per net is enough for the port)
-    done = set()
+    # power labels on every M3 stripe (at the end straps)
     for layer, (x0, y0, x1, y1), net in pwr:
-        if layer == "m3" and net not in done:
-            top.shapes(li["m3lbl"]).insert(db.DText(net, db.DTrans(db.DVector(W / 2, (y0 + y1) / 2))))
-            done.add(net)
+        if layer == "m3":
+            for xl in (x0 + 4.0, x1 - 4.0):
+                top.shapes(li["m3lbl"]).insert(db.DText(net, db.DTrans(db.DVector(xl, (y0 + y1) / 2))))
     # signal pin labels (if not produced by the DEF reader)
     for name, (dr, (x0, y0, x1, y1)) in pins.items():
         top.shapes(li["m3"]).insert(db.DBox(x0, y0, x1, y1))
         top.shapes(li["m3lbl"]).insert(db.DText(name, db.DTrans(db.DVector((x0 + x1) / 2, (y0 + y1) / 2))))
     top.shapes(li["bnd"]).insert(db.DBox(0, 0, W, H))
-    out = os.path.join(BUILD, f"{TOP}.gds")
+    # net-name labels (drawing datatype -> Magic "noport" labels) for post-layout simulation
+    labelled = set()
+    lab = []
+    for lname in ("m2", "m3"):
+        for sh in top.shapes(li[lname]).each():
+            net = sh.property("net")
+            if net is None or net in labelled or net in ("vdd", "vss") or net in pins:
+                continue
+            labelled.add(net)
+            b = sh.dbbox()
+            lab.append((li[lname], str(net).replace(".", "/"), b.center()))
+    # strip the routing net properties from the delivered GDS
+    for lname in ("m1", "m2", "m3", "via1", "via2"):
+        for sh in top.shapes(li[lname]).each():
+            if sh.prop_id:
+                sh.prop_id = 0
+    # unique cell names: the shuttle merges many projects' GDS
+    top.name = MACRO
+    for c in ly.each_cell():
+        if c.cell_index() != top.cell_index() and not c.name.startswith(MACRO + "_"):
+            c.name = f"{MACRO}_{c.name}"
+    out = os.path.join(BUILD, f"{MACRO}.gds")
     ly.write(out)
     print("wrote", out)
-    write_macro_lef(os.path.join(BUILD, f"{TOP}.lef"), W, H, pwr, pins)
+    for layer, net, c in lab:
+        top.shapes(layer).insert(db.DText(net, db.DTrans(db.DVector(c.x, c.y))))
+    ly.write(os.path.join(BUILD, f"{MACRO}_pex.gds"))
+    write_macro_lef(os.path.join(BUILD, f"{MACRO}.lef"), W, H, pwr, pins)
 
 
 def write_macro_lef(fn, W, H, pwr, pins, clear=0.3):
@@ -491,8 +557,8 @@ def write_macro_lef(fn, W, H, pwr, pins, clear=0.3):
         for t in poly.decompose_trapezoids():
             bb = t.bbox()
             rects.append(db.DBox(bb.left * 0.001, bb.bottom * 0.001, bb.right * 0.001, bb.top * 0.001))
-    o = [f"VERSION 5.7 ;", 'BUSBITCHARS "[]" ;', 'DIVIDERCHAR "/" ;', f"MACRO {TOP}",
-         "  CLASS BLOCK ;", f"  FOREIGN {TOP} ;", "  ORIGIN 0.000 0.000 ;", f"  SIZE {f(W)} BY {f(H)} ;",
+    o = [f"VERSION 5.7 ;", 'BUSBITCHARS "[]" ;', 'DIVIDERCHAR "/" ;', f"MACRO {MACRO}",
+         "  CLASS BLOCK ;", f"  FOREIGN {MACRO} ;", "  ORIGIN 0.000 0.000 ;", f"  SIZE {f(W)} BY {f(H)} ;",
          "  SYMMETRY X Y ;"]
     for name, (dr, (x0, y0, x1, y1)) in pins.items():
         o += [f"  PIN {name}", f"    DIRECTION {dr} ;", "    USE SIGNAL ;", "    PORT",
@@ -506,7 +572,7 @@ def write_macro_lef(fn, W, H, pwr, pins, clear=0.3):
     o += ["  OBS", "    LAYER Metal1 ;", f"      RECT 0.000 0.000 {f(W)} {f(H)} ;",
           "    LAYER Metal2 ;", f"      RECT 0.000 0.000 {f(W)} {f(H)} ;", "    LAYER Metal3 ;"]
     o += [f"      RECT {f(b.left)} {f(b.bottom)} {f(b.right)} {f(b.top)} ;" for b in rects]
-    o += ["  END", f"END {TOP}", "END LIBRARY", ""]
+    o += ["  END", f"END {MACRO}", "END LIBRARY", ""]
     open(fn, "w").write("\n".join(o))
     print("wrote", fn)
 
