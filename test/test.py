@@ -1,11 +1,16 @@
 # SPDX-FileCopyrightText: © 2026 Hackin7
 # SPDX-License-Identifier: Apache-2.0
 #
-# System tests of the fractional-N PLL: TT top + pll_dig RTL + pll_analog behavioral model.
+# System tests of the fractional-N PLL: TT top + pll_dig (RTL, or its netlist with GATES=yes;
+# the PFD is built from standard-cell models either way) + pll_analog behavioral model.
 #   f_vco = 2 * f_ref * N   (pll_analog divides the VCO by 2: ckv = f_vco / 2)
+
+import os
+import re
 
 import cocotb
 from cocotb.clock import Clock
+from cocotb.handle import Force, Release
 from cocotb.triggers import ClockCycles, ReadOnly, RisingEdge, Timer, with_timeout
 from cocotb.utils import get_sim_time
 
@@ -23,6 +28,17 @@ CTRL_PLL_EN, CTRL_I2C_MODE, CTRL_DITHER, CTRL_CP_OFFSET = 0x01, 0x02, 0x10, 0x20
 CFG2_AUTO_RECOVER, CFG2_AUTOBAND, CFG2_FORCE_UP, CFG2_FORCE_DN = 0x04, 0x08, 0x10, 0x20
 CH_EN, CH_HALF = 0x10, 0x08
 CLK_SYNC, CLK_MULTI_OUT, CLK_MON_EN = 0x01, 0x02, 0x04
+
+
+def model_params():
+    """Numbers of the analog model (pll_analog_params.vh, made by gen_analog_model.py from
+    the post-layout VCO data): F_FORCE_UP_Bn, F_START_Bn, VSG_START_Bn, VSG_MAX, ..."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pll_analog_params.vh")
+    txt = open(path).read()
+    return {m[1]: float(m[2]) for m in re.finditer(r"localparam real (\w+)\s*=\s*([-+0-9.eE]+);", txt)}
+
+
+MODEL = model_params()
 
 
 def ctrl_order(order):
@@ -374,27 +390,34 @@ async def test_ch0_divider(dut):
 
 @cocotb.test()
 async def test_autoband(dut):
-    """AUTOBAND (pin mode default): 1.5 GHz (N=15 @ 50 MHz) is only in band 0 -> search 1 -> 2 -> 0."""
+    """AUTOBAND (pin mode default): 1.2 GHz (N=12 @ 50 MHz) is above the FORCE_UP limit of
+    bands 1 and 2 (by more than the lock tolerance) -> search 1 -> 2 -> 0, lock in band 0."""
     f_ref = 50e6
-    pins, i2c = await setup(dut, n=15, icp_hi=1, k=7, clk_ns=20)
+    f_vco = 2 * 12 * f_ref
+    assert MODEL["F_FORCE_UP_B1"] * 1.1 < f_vco < MODEL["F_FORCE_UP_B0"]
+    pins, i2c = await setup(dut, n=12, icp_hi=1, k=7, clk_ns=20)
     await i2c.write_regs(R_GATE, [10, 32])
     await wait_lock(dut, 700)
     st = await i2c.read_reg(R_STATUS)
     dut._log.info(f"STATUS = 0x{st:02x}")
     assert (st >> 4) & 3 == 0, "should have locked in band 0"
-    check_freq(dut, "ck_mon", await measure_freq(dut.ck_mon, 20), 2 * 15 * f_ref / 1024, 1e-3)
+    check_freq(dut, "ck_mon", await measure_freq(dut.ck_mon, 20), f_vco / 1024, 1e-3)
 
 
 @cocotb.test()
 async def test_auto_recover_and_manual_band(dut):
-    """AUTO_RECOVER: 500 MHz in band 0 (min 650 MHz) is 'too fast' -> PLL disabled for one
-    window, then re-enabled. Then manual band 3 locks at 500 MHz."""
+    """AUTO_RECOVER: a runaway (up held high at the analog macro, as if the feedback divider
+    had stopped) drives the VCO to its maximum, 2.5x the 500 MHz target -> 'too fast' ->
+    PLL disabled for one window (VCO stops), then re-enabled: locks at 500 MHz in band 0.
+    Then manual band 3 locks at the same frequency."""
     f_ref = 25e6
     pins, i2c = await setup(dut)
+    top = dut.user_project
     # 82 us window (G=11): longer than an I2C STATUS poll (~36 us @ 1 MHz)
     await i2c.write_regs(R_GATE, [11, 16])
     await i2c.write_regs(R_CFG2, [CFG2_AUTO_RECOVER])  # AUTOBAND=0, VCO_BAND=0
     await i2c.write_regs(R_NINT, [10, 0, 0])
+    top.up.value = Force(1)
     await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE])
     t0 = now_ns()
     while True:
@@ -402,23 +425,24 @@ async def test_auto_recover_and_manual_band(dut):
         if st & 0x08:
             break
         assert now_ns() - t0 < 400_000, "recovery not triggered"
+    top.up.value = Release()
     dut._log.info(f"recovery active after {(now_ns() - t0) / 1000:.0f} us, STATUS=0x{st:02x}")
     assert (st >> 4) & 3 == 0 and not st & 0x01
-    # PLL off: ck_mon must stop toggling
+    # PLL off: the loop filter is at VDD, the VCO and ck_mon stop
     v0, n_tog = int(dut.ck_mon.value), 0
     for _ in range(10):
         await Timer(1, unit="us")
         n_tog += int(dut.ck_mon.value) != v0
     assert n_tog == 0, "ck_mon still toggling while recovery holds pll_en low"
-    # re-enabled after one window
+    # re-enabled after one window: the loop restarts from a stopped VCO and locks
     t1 = now_ns()
     while (await i2c.read_reg(R_STATUS)) & 0x08:
         assert now_ns() - t1 < 100_000, "recovery did not end"
-    f = await measure_freq(dut.ck_mon, 5)
-    dut._log.info(f"after recovery: f_vco ~ {f * 1024 / 1e6:.0f} MHz (band 0 minimum 650 MHz)")
-    assert f * 1024 > 600e6
+    await wait_lock(dut, 400)
+    check_freq(dut, "ck_mon band 0", await measure_freq(dut.ck_mon, 20), 2 * 10 * f_ref / 1024, 1e-3)
 
-    # manual band 3 (230-700 MHz) covers 500 MHz
+    # manual band 3 also covers 500 MHz
+    assert MODEL["F_START_B3"] < 2 * 10 * f_ref < MODEL["F_FORCE_UP_B3"]
     await i2c.write_regs(R_CFG2, [0x03])
     await wait_lock(dut, 400)
     st = await i2c.read_reg(R_STATUS)
@@ -426,11 +450,20 @@ async def test_auto_recover_and_manual_band(dut):
     check_freq(dut, "ck_mon band 3", await measure_freq(dut.ck_mon, 20), 2 * 10 * f_ref / 1024, 1e-3)
 
 
+async def ck_mon_static(dut, us=10):
+    v0, n_tog = int(dut.ck_mon.value), 0
+    for _ in range(us):
+        await Timer(1, unit="us")
+        n_tog += int(dut.ck_mon.value) != v0
+    return n_tog == 0
+
+
 @cocotb.test()
 async def test_force_up_dn(dut):
-    """Open-loop FORCE_UP / FORCE_DN (CONFIG2 bits 4/5): up/dn held, the VCO rails to the
-    band maximum / minimum, FCNT and CK_MON measure it (no lock, no AUTO_RECOVER);
-    both bits: pump idle, Vc holds. Released -> the loop relocks."""
+    """Open-loop FORCE_UP / FORCE_DN (CONFIG2 bits 4/5): up/dn held; FORCE_UP drives Vsg to
+    its clamp (band maximum), both bits idle the pump (Vc and f_vco hold), FORCE_DN pulls
+    the loop filter to VDD and stops the VCO. FCNT and CK_MON measure it (no lock, no
+    AUTO_RECOVER). Released -> the VCO restarts and the loop relocks."""
     f_ref = 25e6
     pins, i2c = await setup(dut)
     top = dut.user_project
@@ -438,34 +471,39 @@ async def test_force_up_dn(dut):
     await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE])  # N = 16 -> 800 MHz
     await wait_lock(dut, 400)
 
-    band1 = (430e6, 1250e6)  # model band 1 limits
+    f_max = MODEL["F_FORCE_UP_B1"]  # band 1, Vsg at the clamp (post-layout)
     await i2c.write_regs(R_GATE, [12])  # 164 us window: one count = 32 FCNT units (6.25 MHz)
-    cases = (
-        ("FORCE_UP", CFG2_FORCE_UP, (1, 0), band1[1]),
-        ("FORCE_DN", CFG2_FORCE_DN, (0, 1), band1[0]),
-    )
-    for name, bits, updn, f_rail in cases:
-        await i2c.write_regs(R_CFG2, [bits | CFG2_AUTOBAND | CFG2_AUTO_RECOVER | 0x01])
-        await Timer(4, unit="us")  # Vc ramps to the rail in ~2 us
+
+    async def check_state(name, updn, f_exp):
         assert (int(top.up.value), int(top.dn.value)) == updn, f"{name}: up/dn to pll_analog"
         await wait_window(dut, 2)
         fcnt = await read_fcnt(i2c)
-        f_meas = 2 * f_ref * fcnt / 256
-        exp = 256 * f_rail / (2 * f_ref)
-        dut._log.info(f"{name}: FCNT = {fcnt} -> f_vco = {f_meas / 1e6:.1f} MHz (rail {f_rail / 1e6:.0f} MHz)")
-        assert abs(fcnt - exp) <= 32 + 0.002 * exp, f"{name}: FCNT does not show the band rail"
-        check_freq(dut, f"ck_mon {name}", await measure_freq(dut.ck_mon, 20), f_rail / 1024, 2e-3)
+        exp = 256 * f_exp / (2 * f_ref)
+        dut._log.info(f"{name}: FCNT = {fcnt} -> f_vco = {2 * f_ref * fcnt / 256 / 1e6:.1f} MHz "
+                      f"(expected {f_exp / 1e6:.1f} MHz)")
+        assert abs(fcnt - exp) <= 32 + 0.002 * exp, f"{name}: FCNT"
+        if f_exp:
+            check_freq(dut, f"ck_mon {name}", await measure_freq(dut.ck_mon, 20), f_exp / 1024, 2e-3)
+        else:
+            assert await ck_mon_static(dut), f"{name}: ck_mon still toggling"
         st = await i2c.read_reg(R_STATUS)
         assert st & 0x0B == 0x02, f"{name}: STATUS 0x{st:02x} (fcnt_valid, no lock, no recovery)"
         assert (st >> 4) & 3 == 1, "band field (1) used while forcing"
 
-    # both bits: up = dn = 0, Vc (and f_vco) hold at the FORCE_DN rail
+    # FORCE_UP: Vsg rises to the clamp in ~2 us
+    await i2c.write_regs(R_CFG2, [CFG2_FORCE_UP | CFG2_AUTOBAND | CFG2_AUTO_RECOVER | 0x01])
+    await Timer(4, unit="us")
+    await check_state("FORCE_UP", (1, 0), f_max)
+    # both bits: up = dn = 0, Vc (and f_vco) hold
     await i2c.write_regs(R_CFG2, [CFG2_FORCE_UP | CFG2_FORCE_DN | 0x01])
     await Timer(2, unit="us")
-    assert (int(top.up.value), int(top.dn.value)) == (0, 0)
-    check_freq(dut, "ck_mon hold", await measure_freq(dut.ck_mon, 20), band1[0] / 1024, 2e-3)
+    await check_state("FORCE_UP + FORCE_DN (hold)", (0, 0), f_max)
+    # FORCE_DN: the pump pulls Vc to VDD (Vsg = 0) in ~6 us, the ring stops
+    await i2c.write_regs(R_CFG2, [CFG2_FORCE_DN | CFG2_AUTOBAND | CFG2_AUTO_RECOVER | 0x01])
+    await Timer(10, unit="us")
+    await check_state("FORCE_DN", (0, 1), 0.0)
 
-    # release: closed loop again, relock at 800 MHz
+    # release: closed loop again, the VCO restarts and relocks at 800 MHz
     await i2c.write_regs(R_GATE, [10])
     await i2c.write_regs(R_CFG2, [CFG2_AUTOBAND | CFG2_AUTO_RECOVER | 0x01])
     await wait_lock(dut, 400)
