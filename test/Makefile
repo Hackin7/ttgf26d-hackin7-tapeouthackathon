@@ -7,12 +7,16 @@ FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
 PROJECT_SOURCES = project.v
+# Simulation model of the pll_core hard macro (pll_dig RTL + pll_analog behavioral model).
+# Used for both RTL and gate-level simulation (pll_core is a black box in the GL netlist).
+MODEL_SOURCES   = pll_core_model.v pll_dig.v
 
 ifneq ($(GATES),yes)
 
 # RTL simulation:
 SIM_BUILD				= sim_build/rtl
 VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES))
+COMPILE_ARGS    += -DSIM
 
 else
 
@@ -29,6 +33,14 @@ VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilo
 # this gets copied in by the GDS action workflow
 VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
 
+endif
+
+# pll_core macro model (RTL and GL)
+VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(MODEL_SOURCES))
+
+# make DUMP_ALL=1 : dump all signals incl. the pll_core model internals (large tb.fst)
+ifeq ($(DUMP_ALL),1)
+COMPILE_ARGS    += -DDUMP_ALL
 endif
 
 # Allow sharing configuration between design and testbench via `include`:

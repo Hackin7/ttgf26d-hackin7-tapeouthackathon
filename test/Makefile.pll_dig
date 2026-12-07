@@ -1,0 +1,18 @@
+# Standalone unit test of pll_dig (ideal ckv clock).
+#   make -f Makefile.pll_dig
+# Results: results_pll_dig.xml (check with: python -m cocotb_tools.check_results results_pll_dig.xml)
+
+SIM ?= icarus
+TOPLEVEL_LANG ?= verilog
+SRC_DIR = $(PWD)/../src
+
+SIM_BUILD        = sim_build/pll_dig
+VERILOG_SOURCES += $(SRC_DIR)/pll_dig.v
+COMPILE_ARGS    += -DSIM
+
+TOPLEVEL = pll_dig
+COCOTB_TEST_MODULES = test_pll_dig
+
+export COCOTB_RESULTS_FILE = results_pll_dig.xml
+
+include $(shell cocotb-config --makefiles)/Makefile.sim
