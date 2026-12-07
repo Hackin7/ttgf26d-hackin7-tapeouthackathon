@@ -537,9 +537,12 @@ The flow that builds the tile, which you can rerun:
 * `hard/pll_dig/harden.sh` **hardens** the fast digital macro with [LibreLane](https://librelane.readthedocs.io),
   an open-source RTL-to-GDS flow (**synthesis**, **placement**, **clock-tree synthesis**, **routing**), using the
   3.3 V `gf180mcu_as_sc_mcu7t3v3` cells with ckv constrained at 1.40 ns. The result goes to `macros/hackin7_pll_dig`.
-* The tile is hardened with the standard Tiny Tapeout flow, with `src/config.json` placing the two macros and
-  `src/project.sdc` adding the timing exceptions of the frequency counter: its lock evaluation samples FCNT 4 clk
-  cycles after each update, so those paths are **multicycle paths**.
+* The tile is hardened with the standard Tiny Tapeout flow. `src/config.json` places the two macros and keeps the
+  timing-repair buffers small (no delay cells as buffers, fanout limit 16), which leaves enough room to route the
+  tile with only one horizontal routing layer (Metal3) above the cells. `src/project.sdc` adds the timing
+  exceptions: the lock evaluation samples FCNT 4 clk cycles after each update, and the I2C byte engine changes
+  state only on SCL edges, which are at least 13 clk cycles apart at clk = 50 MHz (1 MHz I2C), so those paths are
+  **multicycle paths**.
 
 @@SIGNOFF@@
 

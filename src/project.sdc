@@ -14,10 +14,18 @@
 #   - GATE and REF_DBL (CTRL[5]) set the gate window and the
 #     counter increment. A change restarts and discards the current window, so the
 #     counter may settle for a few cycles.
+#   - The I2C byte engine state (bit counter, shift register, mode, register pointer)
+#     changes only on a filtered SCL edge or a START / STOP, and is used on a later SCL
+#     edge (the write strobe, the read-data load, the next shift).  SCL high and low
+#     times are >= 0.26 us (Fast-mode Plus), >= 13 clk cycles at 50 MHz, so paths from
+#     this state have 4 cycles.  The SCL / SDA synchronizers and filters, which make the
+#     one-cycle edge pulses, keep single-cycle timing.
 #
-# Net names: the register nets keep their RTL names in the flattened netlist (the
-# flip-flop instances are renamed); a pattern without a match leaves the path at one
-# cycle (pessimistic).
+# Net names: the flip-flop instances are renamed in the flattened netlist, but their
+# output nets keep an RTL name: the register's own name, or the name of a wire that is
+# just that register (N_INT drives the net expv[15:8], elo drives cap[7:0]), so both
+# names are listed.  Only flip-flops (cells with a CLK pin) are taken; a pattern
+# without a match leaves the path at one cycle (pessimistic).
 # =============================================================================
 
 source $::env(SCRIPTS_DIR)/base.sdc
@@ -28,17 +36,20 @@ proc hk_regs {patterns} {
     foreach p $patterns {
         foreach net [get_nets -quiet $p] {
             foreach pin [get_pins -quiet -of_objects $net -filter "direction == output"] {
-                foreach c [get_cells -of_objects $pin] { lappend cells $c }
+                foreach c [get_cells -of_objects $pin] {
+                    if {[llength [get_pins -quiet -of_objects $c -filter "name == CLK"]]} { lappend cells $c }
+                }
             }
         }
     }
     return $cells
 }
 
-set hk_cfg  [hk_regs {fcnt[*] nint[*] frac[*] ctrl[*] tol[*] gate[*]}]
+set hk_cfg  [hk_regs {fcnt[*] nint[*] expv[*] frac[*] ctrl[*] tol[*] gate[*]}]
 set hk_eval [hk_regs {lock good1 ab_band[*] ab_cnt[*] rc_cnt rec_active}]
 set hk_gate [hk_regs {gate[*] ctrl[*]}]
-set hk_cnt  [hk_regs {elo[*] ehi[*] ecy fcnt[*]}]
+set hk_cnt  [hk_regs {elo[*] cap[*] ehi[*] ecy fcnt[*]}]
+set hk_i2c  [hk_regs {u_i2c.bitcnt[*] u_i2c.sh[*] u_i2c.mode[*] u_i2c.ptr_ph u_i2c.ptr[*] i2c_ptr[*]}]
 
 # (written out, not in a proc: OpenSTA's read_sdc rejects set_multicycle_path inside one)
 if {[llength $hk_cfg] && [llength $hk_eval]} {
@@ -49,6 +60,11 @@ if {[llength $hk_gate] && [llength $hk_cnt]} {
     set_multicycle_path -setup 4 -from $hk_gate -to $hk_cnt
     set_multicycle_path -hold 3 -from $hk_gate -to $hk_cnt
 }
+if {[llength $hk_i2c]} {
+    set_multicycle_path -setup 4 -from $hk_i2c
+    set_multicycle_path -hold 3 -from $hk_i2c
+}
 
 puts "\[INFO] project.sdc: [llength $hk_cfg] config/FCNT flops -> [llength $hk_eval] evaluation flops,\
-      [llength $hk_gate] GATE/CTRL flops -> [llength $hk_cnt] counter flops (4-cycle multicycle)"
+      [llength $hk_gate] GATE/CTRL flops -> [llength $hk_cnt] counter flops,\
+      [llength $hk_i2c] I2C state flops -> all (4-cycle multicycle)"

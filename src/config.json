@@ -70,6 +70,13 @@
   "PDN_HORIZONTAL_HALO": 5,
   "PDN_VERTICAL_HALO": 3,
 
+  "//": "Buffering: the resizer would otherwise use delay cells (dlyb, 2.7x the area of buf_1) as",
+  "//": "buffers, and a fanout limit of 10 adds buffer trees; with both changes the standard",
+  "//": "cells take less area and the tile routes without congestion (slew and load are still",
+  "//": "repaired and checked).",
+  "EXTRA_EXCLUDED_CELLS": ["gf180mcu_fd_sc_mcu7t5v0__dly*"],
+  "MAX_FANOUT_CONSTRAINT": 16,
+
   "//": "Timing: the default constraints (base.sdc) plus 4-cycle multicycle paths into the lock",
   "//": "evaluation of the frequency counter (see the comments in project.sdc and project.v).",
   "PNR_SDC_FILE": "dir::project.sdc",
