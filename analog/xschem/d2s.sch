@@ -84,7 +84,7 @@ N 220 50 220 70 {lab=vss}
 C {devices/lab_pin.sym} 220 70 1 0 {name=l31 sig_type=std_logic lab=vss}
 N 220 20 240 20 {lab=vss}
 C {devices/lab_pin.sym} 240 20 0 1 {name=l32 sig_type=std_logic lab=vss}
-C {symbols/pfet_03v3.sym} 400 20 0 0 {name=XO2p L=0.28u W=8u nf=1 m=1 model=pfet_03v3 spiceprefix=X ad=1.44p as=1.44p pd=16.36u ps=16.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+C {symbols/pfet_03v3.sym} 400 20 0 0 {name=XO2p L=0.28u W=8u nf=2 m=1 model=pfet_03v3 spiceprefix=X ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0 sa=0 sb=0 sd=0}
 N 420 -10 420 -30 {lab=vdd}
 C {devices/lab_pin.sym} 420 -30 3 0 {name=l33 sig_type=std_logic lab=vdd}
 N 380 20 360 20 {lab=c}

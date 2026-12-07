@@ -4,12 +4,14 @@ Single source of truth for the transistor-level design of the PLL analog macro
 
   * SPICE subcircuits used by the ngspice testbenches  (gen_spice.py)
   * xschem schematics (.sch) + symbols (.sym)          (gen_xschem.py)
-  * the layout (magic)                                  (gen_layout.py)
+  * the layout                                         (../layout/pnr.py)
 
 Every device is (name, model, pins, params).  Pin order per model:
   nfet / pfet : d g s b       (w, l in um, nf fingers)
   res         : p m b         (w, l in um, model ppolyf_u_1k)
 """
+import math
+
 
 NF = "nfet_03v3"
 PF = "pfet_03v3"
@@ -23,12 +25,21 @@ def subckt(name, ports, devices, insts=()):
     SUBCKTS[name] = dict(ports=ports, devices=devices, insts=list(insts))
 
 
+WF_MAX = 4.4      # max finger width that fits the 7.28 um layout row
+
+
+def _nf(w, nf):
+    """use more fingers if a finger would not fit into a layout row"""
+    return max(nf, math.ceil(w / WF_MAX - 1e-9))
+
+
 def n(name, d, g, s, b="vss", w=1.0, l=0.28, nf=1, m=1):
-    return (name, NF, dict(d=d, g=g, s=s, b=b), dict(w=w, l=l, nf=nf, m=m))
+    return (name, NF, dict(d=d, g=g, s=s, b=b), dict(w=w, l=l, nf=_nf(w, nf), m=m))
 
 
-def p(name, d, g, s, b="vdd", w=1.0, l=0.28, nf=1, m=1):
-    return (name, PF, dict(d=d, g=g, s=s, b=b), dict(w=w, l=l, nf=nf, m=m))
+def p(name, d, g, s, b="vdd", w=1.0, l=0.28, nf=1, m=1, auto_nf=True):
+    """auto_nf=False for MOS capacitors, which live in the taller cap block"""
+    return (name, PF, dict(d=d, g=g, s=s, b=b), dict(w=w, l=l, nf=_nf(w, nf) if auto_nf else nf, m=m))
 
 
 def r(name, pp, m, b="vss", w=1.0, l=10.0):
@@ -178,9 +189,9 @@ def rchain(name, a, b, nseg, l):
 
 d = rchain("R1", "vcp", "r1m", LF["n_r1"], LF["r_seg"]) + rchain("R3", "vcp", "vcv", LF["n_r3"], LF["r_seg"])
 # arrays of identical unit capacitors (m = number of unit fingers)
-d.append(p("MC1", "vdd", "r1m", "vdd", w=LF["cu_w"], l=LF["cu_l"], m=LF["n_c1"]))
-d.append(p("MC2", "vdd", "vcp", "vdd", w=LF["cu_w"], l=LF["cu_l"], m=LF["n_c2"]))
-d.append(p("MC3", "vdd", "vcv", "vdd", w=LF["cu_w"], l=LF["c3_l"], m=LF["n_c3"]))
+d.append(p("MC1", "vdd", "r1m", "vdd", w=LF["cu_w"], l=LF["cu_l"], m=LF["n_c1"], auto_nf=False))
+d.append(p("MC2", "vdd", "vcp", "vdd", w=LF["cu_w"], l=LF["cu_l"], m=LF["n_c2"], auto_nf=False))
+d.append(p("MC3", "vdd", "vcv", "vdd", w=LF["cu_w"], l=LF["c3_l"], m=LF["n_c3"], auto_nf=False))
 d += [p("MRSTA", "vcp", "en", "vdd", w=2.0), p("MRSTB", "vcv", "en", "vdd", w=2.0),
       n("MCL", "vdd", "vclg", "vcv", w=2.0, l=1.0)]        # Vc lower clamp (max frequency)
 subckt("lf", ["vdd", "vss", "en", "vclg", "vcp", "vcv"], d)
