@@ -16,7 +16,8 @@ its own frequency and a programmable **phase offset**. A host configures everyth
 through the input pins.
 
 Terms in **bold** are standard names that you can look up in a textbook or online; most of them also appear in the
-[Glossary](#glossary) at the end.
+[Glossary](#glossary) at the end. A datasheet in the format of commercial clock-synthesizer parts, with
+electrical characteristics and bit-level register descriptions, is in [datasheet.md](datasheet.md).
 
 ### What a PLL does
 
@@ -382,7 +383,8 @@ maximum that FORCE_UP reaches:
 | ff, -40 C, 3.6 V | 887-1987 | 702-1651 | 576-1386 | 489-1188 |
 
 * Band 0 continues down to about 300 MHz at Vsg = 1.2 V (typical), and the bands overlap. That gives
-  300 MHz-1.25 GHz for typical silicon. The **tuning gain** Kv is about 0.8-0.9 GHz/V in the middle of each band.
+  300 MHz-1.25 GHz for typical silicon. The **tuning gain** Kv is 0.4-0.9 GHz/V on typical silicon: highest in
+  band 0 at low Vsg, lowest in band 3. The jitter table uses the band-0 value, 0.9 GHz/V.
 * The 500 MHz-1 GHz design range is covered at the typical and fast corners. At the slow corner (ss, 125 C,
   3.0 V) the clamp limits the VCO to about 710 MHz.
 * The digital macro is timed for ckv = 714 MHz (f_vco = 1.43 GHz) in the typical corner, above the
