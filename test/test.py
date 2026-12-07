@@ -524,22 +524,49 @@ def n_ch(dut):
         return 4
 
 
-async def sample_ckv_halves(dut, n):
-    """Sample uo_out right after each of the next n ckv edges (both edges).
-    Returns a list of (ckv level after the edge, uo_out)."""
-    ckv = dut.user_project.ckv
-    res = []
-    for _ in range(n):
-        await ckv.value_change
-        await ReadOnly()
-        res.append((int(ckv.value), int(dut.uo_out.value)))
-    await Timer(1, unit="ns")  # leave the ReadOnly phase
-    return res
+def gate_level(dut):
+    """True for the GL run (pll_dig is its flat netlist there)."""
+    try:
+        dut.user_project.u_pll_dig.u_ckg._handle  # noqa: B018
+        return False
+    except AttributeError:
+        return True
 
 
-def rise_idx(seq, bit):
-    """Half-cycle indices of the rising edges of uo[bit] in a sample_ckv_halves list."""
-    return [j for j in range(1, len(seq)) if not (seq[j - 1][1] >> bit) & 1 and (seq[j][1] >> bit) & 1]
+class Edges:
+    """Rising-edge times (ps) of ckv and of the uo_out channel pins over a time span."""
+
+    def __init__(self, dut):
+        self.dut = dut
+        self.ckv, self.pin = [], {b: [] for b in range(8)}
+        self.uo = []  # (time, uo_out) after every change
+
+    async def record(self, ns):
+        tasks = [cocotb.start_soon(self._ckv()), cocotb.start_soon(self._uo())]
+        await Timer(ns, unit="ns")
+        for t in tasks:
+            t.cancel()
+        return self
+
+    async def _ckv(self):
+        while True:
+            await RisingEdge(self.dut.user_project.ckv)
+            self.ckv.append(get_sim_time(unit="ps"))
+
+    async def _uo(self):
+        prev = int(self.dut.uo_out.value)
+        while True:
+            await self.dut.uo_out.value_change
+            v, t = int(self.dut.uo_out.value), get_sim_time(unit="ps")
+            for b in range(8):
+                if not (prev >> b) & 1 and (v >> b) & 1:
+                    self.pin[b].append(t)
+            self.uo.append((t, v))
+            prev = v
+
+    @property
+    def period(self):
+        return (self.ckv[-1] - self.ckv[0]) / (len(self.ckv) - 1)
 
 
 async def write_channels(i2c, cfg):
@@ -550,26 +577,35 @@ async def write_channels(i2c, cfg):
     await i2c.write_regs(R_CH_CFG[0], data)
 
 
-def check_channel_edges(dut, seq, cfg, tag):
-    """Every enabled channel: exact period 2^K ckv cycles, rising edges on ckv rising edges
-    (HALF = 0) / falling edges (HALF = 1), and the relative delay to CH0
-    (PHASE_i - PHASE_0 + (HALF_i - HALF_0)/2) mod 2^K_i, in ckv cycles."""
-    r0 = rise_idx(seq, CH_PIN[0])
+def check_channel_edges(dut, ed, cfg, tag):
+    """Every enabled channel: exact period 2^K ckv cycles, and the delay to CH0,
+    (PHASE_i - PHASE_0 + (HALF_i - HALF_0)/2) mod 2^K_i in ckv cycles. In RTL the edges
+    are also checked to fall on ckv rising (HALF = 0) / falling (HALF = 1) edges, exactly.
+    At gate level the output paths add delay: a gated ckv (K = 0) reaches the pin earlier
+    than a flip-flop output, so the delays to CH0 get a tolerance of 0.3 cycles."""
+    T = ed.period
+    gl = gate_level(dut)
+    tol = 0.3 if gl else 0.02
+    r0 = ed.pin[CH_PIN[0]]
     en0, h0, k0, p0 = cfg[0]
     for i, (en, half, k, ph) in enumerate(cfg[: n_ch(dut)]):
-        r = rise_idx(seq, CH_PIN[i])
+        r = ed.pin[CH_PIN[i]]
         if not en:
             assert not r, f"{tag}: CH{i} disabled but toggles"
             continue
-        per = 2 << k  # in half ckv cycles
         assert len(r) >= 3, f"{tag}: CH{i} only {len(r)} rising edges"
-        assert all(b - a == per for a, b in zip(r, r[1:])), f"{tag}: CH{i} period {r[:8]}"
-        assert all(seq[j][0] == 1 - half for j in r), f"{tag}: CH{i} edge not on the ckv {'falling' if half else 'rising'} edge"
+        per = [(b - a) / T for a, b in zip(r, r[1:])]
+        assert all(abs(x - (1 << k)) < 0.02 for x in per), f"{tag}: CH{i} periods {per[:8]} ckv cycles"
+        if not gl:
+            ph_ckv = ((r[0] - ed.ckv[0]) / T) % 1
+            assert min(abs(ph_ckv - half / 2), 1 - abs(ph_ckv - half / 2)) < tol, \
+                f"{tag}: CH{i} edge at {ph_ckv:.3f} of a ckv period, expected {half / 2}"
         if i and k <= k0:
-            d = ((r[0] - r0[0]) % per) / 2
+            d = ((r[0] - r0[0]) / T) % (1 << k)
             exp = ((ph % (1 << k)) - (p0 % (1 << k0)) + (half - h0) / 2) % (1 << k)
-            dut._log.info(f"{tag}: CH{i} - CH0 = {d} ckv cycles (expected {exp})")
-            assert d == exp, f"{tag}: CH{i} relative phase {d}, expected {exp}"
+            err = (d - exp + (1 << k) / 2) % (1 << k) - (1 << k) / 2
+            dut._log.info(f"{tag}: CH{i} - CH0 = {d:.3f} ckv cycles (expected {exp})")
+            assert abs(err) < tol, f"{tag}: CH{i} relative phase {d:.3f}, expected {exp}"
 
 
 @cocotb.test()
@@ -589,16 +625,14 @@ async def test_multi_channel(dut):
     await write_channels(i2c, cfg)
     await i2c.write_regs(R_CLKCTRL, [CLK_MON_EN | CLK_MULTI_OUT | CLK_SYNC])
     await Timer(1, unit="us")
-    seq = await sample_ckv_halves(dut, 2 * 64)
-    check_channel_edges(dut, seq, cfg, "SYNC 1")
+    check_channel_edges(dut, await Edges(dut).record(64 * 2.5), cfg, "SYNC 1")
     # SYNC again (after a phase change and back): same relative phases
     await i2c.write_regs(R_CH_PH[1], [6])
     await i2c.write_regs(R_CLKCTRL, [CLK_MON_EN | CLK_MULTI_OUT | CLK_SYNC])
     await i2c.write_regs(R_CH_PH[1], [3])
     await i2c.write_regs(R_CLKCTRL, [CLK_MON_EN | CLK_MULTI_OUT | CLK_SYNC])
     await Timer(1, unit="us")
-    seq2 = await sample_ckv_halves(dut, 2 * 64)
-    check_channel_edges(dut, seq2, cfg, "SYNC 2")
+    check_channel_edges(dut, await Edges(dut).record(64 * 2.5), cfg, "SYNC 2")
     check_freq(dut, "CH0 K=3", await measure_freq(dut.ch0, 100), f_vco / 16, 1e-3)
 
     # other dividers: K = 0 (ckv) with HALF (inverted ckv), K = 1, K = 7, K = 5 PHASE 0x67
@@ -606,8 +640,7 @@ async def test_multi_channel(dut):
     await write_channels(i2c, cfg)
     await i2c.write_regs(R_CLKCTRL, [CLK_MON_EN | CLK_MULTI_OUT | CLK_SYNC])
     await Timer(1, unit="us")
-    seq = await sample_ckv_halves(dut, 2 * 4 * 128 + 8)
-    check_channel_edges(dut, seq, cfg, "K mix")
+    check_channel_edges(dut, await Edges(dut).record((4 * 128 + 4) * 2.5), cfg, "K mix")
     for i, (en, half, k, ph) in enumerate(cfg[: n_ch(dut)]):
         sig = (dut.ch0, dut.ch1, dut.ch2, dut.ch3)[i]
         check_freq(dut, f"CH{i} K={k}", await measure_freq(sig, 20), f_vco / 2 ** (k + 1), 1e-3)
@@ -616,10 +649,11 @@ async def test_multi_channel(dut):
     cfg = [(1, 0, 3, 0), (0, 0, 0, 0), (1, 0, 4, 2), (0, 1, 5, 0x67)]
     await write_channels(i2c, cfg)
     await Timer(1, unit="us")
-    seq = await sample_ckv_halves(dut, 2 * 200)
+    ed = await Edges(dut).record(200 * 2.5)
     for i in (1, 3)[: n_ch(dut) - 2]:
-        assert all(not (u >> CH_PIN[i]) & 1 for _, u in seq), f"CH{i} not static low with EN = 0"
-    assert rise_idx(seq, CH_PIN[2]), "CH2 should keep running"
+        assert all(not (u >> CH_PIN[i]) & 1 for _, u in ed.uo), f"CH{i} not static low with EN = 0"
+        assert not (int(dut.uo_out.value) >> CH_PIN[i]) & 1, f"CH{i} not low with EN = 0"
+    assert ed.pin[CH_PIN[2]], "CH2 should keep running"
 
     # MULTI_OUT = 0: uo[2..4] = FB_MON / CK_MON / REF_MON again
     await i2c.write_regs(R_CLKCTRL, [CLK_MON_EN])
