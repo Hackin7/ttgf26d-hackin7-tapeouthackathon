@@ -17,17 +17,32 @@ from cocotb.utils import get_sim_time
 I2C_BASE = 0x30  # address = 0x30 | {A1, A0}, A1/A0 = ui[7:6]
 
 # register map
-R_CTRL, R_NINT, R_FRAC0, R_FRAC1, R_ICP = 0x00, 0x01, 0x02, 0x03, 0x05
+R_CTRL, R_NINT, R_FRAC0, R_FRAC1, R_LOOP_A, R_LOOP_B = 0x00, 0x01, 0x02, 0x03, 0x04, 0x05
 R_GATE, R_TOL, R_FCNT, R_STATUS, R_CFG2, R_ID = 0x06, 0x07, 0x08, 0x0C, 0x0D, 0x0F
 R_CH_CFG = (0x10, 0x12, 0x14, 0x16)  # CHn_CFG   {EN, HALF, K[2:0]}
 R_CH_PH = (0x11, 0x13, 0x15, 0x17)  # CHn_PHASE  PHASE[6:0]
-R_CLKCTRL = 0x18  # {MON_EN, MULTI_OUT, SYNC}
+R_CLKCTRL = 0x18  # {UPDN_OUT, MON_EN, MULTI_OUT, SYNC}
 CHIP_ID = 0xA7  # value of the read-only ID register
 
-CTRL_PLL_EN, CTRL_I2C_MODE, CTRL_DITHER, CTRL_CP_OFFSET = 0x01, 0x02, 0x10, 0x20
+CTRL_PLL_EN, CTRL_I2C_MODE, CTRL_DITHER, CTRL_REF_DBL = 0x01, 0x02, 0x10, 0x20
 CFG2_AUTO_RECOVER, CFG2_AUTOBAND, CFG2_FORCE_UP, CFG2_FORCE_DN = 0x04, 0x08, 0x10, 0x20
 CH_EN, CH_HALF = 0x10, 0x08
-CLK_SYNC, CLK_MULTI_OUT, CLK_MON_EN = 0x01, 0x02, 0x04
+CLK_SYNC, CLK_MULTI_OUT, CLK_MON_EN, CLK_UPDN_OUT = 0x01, 0x02, 0x04, 0x08
+LOOPB_DUAL, LOOPB_CLAMP_DIS = 0x01, 0x20
+
+
+def loop_a(icp, r1sel, r3byp=1):
+    """LOOP_A = {R3_BYP, R1SEL[2:0], ICP[3:0]}"""
+    return (r3byp << 7) | ((r1sel & 7) << 4) | (icp & 15)
+
+
+def loop_b(dual=0, cp_offset=0, pfd_dly=0, clamp_dis=0):
+    """LOOP_B = {CLAMP_DIS, PFD_DLY[1:0], CP_OFFSET[1:0], DUAL}"""
+    return (clamp_dis << 5) | ((pfd_dly & 3) << 3) | ((cp_offset & 3) << 1) | dual
+
+
+# pin-mode loop presets (uio[3:2]) = LOOP_A values; preset 0 is also the reset value
+PRESET = {0: loop_a(4, 3), 1: loop_a(11, 1), 2: loop_a(6, 3), 3: loop_a(2, 4)}
 
 
 def model_params():
@@ -51,21 +66,22 @@ def now_ns():
 
 class Pins:
     """Input pins: ui[5:0] = N_INT (pin mode), ui[7:6] = I2C address A1/A0,
-    uio[3:2] = icp[2:1], uio[6:4] = CH0 K (pin mode), uio[1:0] = SCL/SDA."""
+    uio[3:2] = loop preset, uio[6:4] = CH0 K, uio[7] = REF_DBL (pin mode), uio[1:0] = SCL/SDA."""
 
     def __init__(self, dut):
         self.dut = dut
         self.n = 0
         self.addr = 0
-        self.icp_hi = 0
+        self.preset = 0
         self.k = 0
+        self.dbl = 0
         self.scl = 1
         self.sda = 1
 
     def apply(self):
         self.dut.ui_in.value = ((self.addr & 3) << 6) | (self.n & 0x3F)
         self.dut.uio_in.value = (
-            ((self.k & 7) << 4) | ((self.icp_hi & 3) << 2) | (self.scl << 1) | self.sda
+            (self.dbl << 7) | ((self.k & 7) << 4) | ((self.preset & 3) << 2) | (self.scl << 1) | self.sda
         )
 
 
@@ -163,10 +179,11 @@ class I2CMaster:
         return ack
 
 
-async def setup(dut, n=16, addr=0, icp_hi=1, k=3, clk_ns=40):
-    """Start the reference clock, set pins and reset. Defaults: N=16, I2C 0x30, icp=3, CH0 K=3."""
+async def setup(dut, n=16, addr=0, preset=0, k=3, clk_ns=40, dbl=0):
+    """Start the reference clock, set pins and reset. Defaults: N=16, I2C 0x30, loop preset 0
+    (f_pfd 18-35 MHz), CH0 K=3."""
     pins = Pins(dut)
-    pins.n, pins.addr, pins.icp_hi, pins.k = n, addr, icp_hi, k
+    pins.n, pins.addr, pins.preset, pins.k, pins.dbl = n, addr, preset, k, dbl
     cocotb.start_soon(Clock(dut.clk, clk_ns, unit="ns").start())
     dut.ena.value = 1
     pins.apply()
@@ -205,7 +222,7 @@ def check_freq(dut, name, f, f_exp, tol):
 
 
 async def read_fcnt(i2c):
-    """FCNT = 256 * f_ckv / f_clk (8.8 fixed point; f_vco = 2 * f_clk * FCNT / 256)."""
+    """FCNT = 256 * N, the measured divider ratio f_vco / (2 f_pfd) (8.8 fixed point)."""
     b = await i2c.read_regs(R_FCNT, 2)
     return b[0] | (b[1] << 8)
 
@@ -219,11 +236,11 @@ async def wait_window(dut, n=2):
 @cocotb.test()
 async def test_pin_mode_integer_n(dut):
     """Pin mode, integer-N 16 @ 25 MHz -> f_vco = 800 MHz; outputs, lock, FCNT, pin change."""
-    pins, i2c = await setup(dut, n=16, icp_hi=1, k=3)
+    pins, i2c = await setup(dut, n=16, k=3)
     f_ref = 25e6
     # short FCNT window 2^10 (one count = 128 FCNT units) and TOL 32 (+-128 units);
     # register writes are immediate and the configuration stays in pin mode
-    await i2c.write_regs(R_GATE, [10, 32])
+    await i2c.write_regs(R_GATE, [0, 32])
     assert int(dut.uo_out.value) & 0x20 == 0, "i2c_mode must be 0 in pin mode"
     await wait_lock(dut, 400)
 
@@ -243,6 +260,23 @@ async def test_pin_mode_integer_n(dut):
     dut._log.info(f"FCNT = {fcnt} = {fcnt / 256:.3f} * 256 (expected N = 16)")
     assert abs(fcnt - 16 * 256) <= 128
     assert int(dut.uo_out.value) & 0x40, "fcnt_valid output"
+
+    # the pin-controlled registers read back the pin configuration; I2C writes to them
+    # are ignored in pin mode; the loop preset pins switch LOOP_A at once
+    assert await i2c.read_regs(R_CTRL, 6) == [CTRL_PLL_EN, 16, 0, 0, PRESET[0], 0]
+    await i2c.write_regs(R_NINT, [20])
+    await i2c.write_regs(R_LOOP_A, [0x12, 0x3F])
+    await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | ctrl_order(3)])   # I2C_MODE = 0: ignored
+    assert await i2c.read_regs(R_CTRL, 6) == [CTRL_PLL_EN, 16, 0, 0, PRESET[0], 0]
+    assert await i2c.read_regs(R_CFG2, 1) == [0x0D]
+    assert await i2c.read_regs(R_CH_CFG[0], 3) == [CH_EN | 3, 0, 0]
+    pins.preset = 2
+    pins.apply()
+    await ClockCycles(dut.clk, 4)
+    assert await i2c.read_reg(R_LOOP_A) == PRESET[2]
+    assert int(dut.lock.value) == 1, "lock kept after a loop-preset change"
+    pins.preset = 0
+    pins.apply()
 
     # pin change -> new config applied (cfg_toggle), relock at N = 12 (600 MHz)
     pins.n = 12
@@ -284,28 +318,30 @@ async def test_i2c_registers_and_fractional(dut):
     for f_scl in (100_000, 400_000):
         slow = I2CMaster(dut, pins, f_scl)
         await slow.write_regs(R_TOL, [0x5A])
-        assert await slow.read_regs(R_GATE, 2) == [16, 0x5A], f"I2C @ {f_scl} Hz"
+        assert await slow.read_regs(R_GATE, 2) == [6, 0x5A], f"I2C @ {f_scl} Hz"
         assert await slow.read_reg(R_ID) == CHIP_ID
     await i2c.write_regs(R_TOL, [4])
-    assert await i2c.read_regs(R_NINT, 7) == [16, 0, 0, 0, 3, 16, 4], "reset values"
+    assert await i2c.read_regs(R_NINT, 7) == [16, 0, 0, PRESET[0], 0, 6, 4], "reset values"
     assert await i2c.read_reg(R_CFG2) == 0x0D, "CONFIG2 reset value"
-    # clock channel registers: CH0 EN, K = 4; CH1..CH3 off; CLKCTRL MON_EN = 1
-    assert await i2c.read_regs(R_CH_CFG[0], 9) == [0x14, 0, 0, 0, 0, 0, 0, 0, CLK_MON_EN], "channel reset values"
+    # clock channel registers, as loaded from the pins in pin mode: CH0 EN, K = uio[6:4] = 3;
+    # CH1..CH3 off; CLKCTRL MON_EN = 1
+    assert await i2c.read_regs(R_CH_CFG[0], 9) == [CH_EN | 3, 0, 0, 0, 0, 0, 0, 0, CLK_MON_EN], "channel values"
 
-    # burst write with auto-increment + burst read back (0x04 is reserved, reads 0)
+    # burst write with auto-increment + burst read back (LOOP_B is 6 bits wide)
     await i2c.write_regs(R_NINT, [0x55, 0x12, 0x34, 0x56, 0xFF])
-    assert await i2c.read_regs(R_NINT, 5) == [0x55, 0x12, 0x34, 0x00, 0x07]
+    assert await i2c.read_regs(R_NINT, 5) == [0x55, 0x12, 0x34, 0x56, 0x3F]
+    await i2c.write_regs(R_LOOP_A, [PRESET[0], 0])
     # channel registers: field widths, SYNC reads 0; then back to the reset values
     await i2c.write_regs(R_CH_CFG[0], [0xFF] * 8)
     await i2c.write_regs(R_CLKCTRL, [0xFE])
     nch = n_ch(dut)  # CH3 registers read 0 when only 3 channels are implemented
-    assert await i2c.read_regs(R_CH_CFG[0], 9) == [0x1F, 0x7F] * nch + [0, 0] * (4 - nch) + [0x06]
+    assert await i2c.read_regs(R_CH_CFG[0], 9) == [0x1F, 0x7F] * nch + [0, 0] * (4 - nch) + [0x0E]
     await i2c.write_regs(R_CH_CFG[0], [0x14, 0, 0, 0, 0, 0, 0, 0, CLK_MON_EN])
     # single writes / reads
     await i2c.write_regs(R_TOL, [9])
     assert await i2c.read_reg(R_TOL) == 9
     # no range clamps: fields are stored raw (only masked to their width)
-    for w, r in ((3, 3), (200, 200 & 0x1F), (31, 31), (12, 12)):
+    for w, r in ((3, 3), (200, 200 & 7), (7, 7), (2, 2)):
         await i2c.write_regs(R_GATE, [w])
         assert await i2c.read_reg(R_GATE) == r
     for w in (0, 1, 255):
@@ -324,12 +360,12 @@ async def test_i2c_registers_and_fractional(dut):
     st = await i2c.read_reg(R_STATUS)
     assert st & 0x05 == 0x04, f"STATUS 0x{st:02x}"
 
-    # fractional N = 15.25, MASH-1-1-1, icp = 3, CH0 K = 4 (reset value), gate 2^10, TOL 32
+    # fractional N = 15.25, MASH-1-1-1, loop preset 0, CH0 K = 4 (reset value), gate 2^10, TOL 32
     f_ref = 25e6
     n = 15.25
     frac = int(0.25 * (1 << 16))
-    await i2c.write_regs(R_GATE, [10, 32])
-    await i2c.write_regs(R_NINT, [15, frac & 0xFF, frac >> 8, 0, 3])
+    await i2c.write_regs(R_GATE, [0, 32])
+    await i2c.write_regs(R_NINT, [15, frac & 0xFF, frac >> 8, PRESET[0], 0])
     await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE | ctrl_order(3)])
     await wait_lock(dut, 400)
 
@@ -347,18 +383,19 @@ async def test_i2c_registers_and_fractional(dut):
     assert st & 0x07 == 0x07, "lock, fcnt_valid, i2c_mode"
     # registers read back the written values
     assert await i2c.read_regs(R_CTRL, 6) == [
-        CTRL_PLL_EN | CTRL_I2C_MODE | ctrl_order(3), 15, frac & 0xFF, frac >> 8, 0, 3
+        CTRL_PLL_EN | CTRL_I2C_MODE | ctrl_order(3), 15, frac & 0xFF, frac >> 8, PRESET[0], 0
     ]
     # finer FCNT resolution with a longer window: G=12 -> one count = 32 units
-    await i2c.write_regs(R_GATE, [12])
+    await i2c.write_regs(R_GATE, [2])
     await wait_window(dut, 2)
     fcnt = await read_fcnt(i2c)
     dut._log.info(f"FCNT(G=12) = {fcnt} -> N = {fcnt / 256:.4f}, f_vco = {2 * 25 * fcnt / 256:.2f} MHz")
     assert abs(fcnt - n * 256) <= 32
 
-    # same N with LSB dither and charge-pump offset current enabled
-    await i2c.write_regs(R_GATE, [10])
-    await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE | ctrl_order(3) | CTRL_DITHER | CTRL_CP_OFFSET])
+    # same N with LSB dither and charge-pump offset current (CP_OFFSET = 2) enabled
+    await i2c.write_regs(R_GATE, [0])
+    await i2c.write_regs(R_LOOP_B, [loop_b(cp_offset=2)])
+    await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE | ctrl_order(3) | CTRL_DITHER])
     await ClockCycles(dut.clk, 20)
     assert int(dut.lock.value) == 0, "lock must restart after a commit"
     await wait_lock(dut, 400)
@@ -370,18 +407,20 @@ async def test_i2c_registers_and_fractional(dut):
 async def test_ch0_divider(dut):
     """CH0 = f_ckv / 2^K = f_vco / 2^(K+1) (K = 0: ckv = f_vco/2 itself), K from the pins
     uio[6:4] in pin mode and from CH0_CFG in register mode."""
-    pins, i2c = await setup(dut, n=16, icp_hi=1, k=0)
+    pins, i2c = await setup(dut, n=16, k=0)
     f_vco = 2 * 16 * 25e6
-    await i2c.write_regs(R_GATE, [10, 32])
+    await i2c.write_regs(R_GATE, [0, 32])
     await wait_lock(dut, 400)
     for k, periods in ((0, 800), (1, 400), (2, 200), (5, 40), (7, 20)):
         pins.k = k
         pins.apply()
         await Timer(2, unit="us")
         check_freq(dut, f"CH0 K={k} (pins)", await measure_freq(dut.ch0, periods), f_vco / 2 ** (k + 1), 3e-3)
-    # register mode, same N: CH0_CFG K = 7 -> f_vco / 256, the K pins are ignored
-    await i2c.write_regs(R_CH_CFG[0], [CH_EN | 7])
+    # register mode, same N (the registers hold the pin configuration at the switch):
+    # CH0_CFG K = 7 -> f_vco / 256, the K pins are ignored
     await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE])
+    assert await i2c.read_regs(R_NINT, 1) == [16]
+    await i2c.write_regs(R_CH_CFG[0], [CH_EN | 7])
     pins.k = 1
     pins.apply()
     await Timer(5, unit="us")
@@ -390,13 +429,13 @@ async def test_ch0_divider(dut):
 
 @cocotb.test()
 async def test_autoband(dut):
-    """AUTOBAND (pin mode default): 1.2 GHz (N=12 @ 50 MHz) is above the FORCE_UP limit of
+    """AUTOBAND (pin mode default): 1.04 GHz (N=13 @ 40 MHz) is above the FORCE_UP limit of
     bands 1 and 2 (by more than the lock tolerance) -> search 1 -> 2 -> 0, lock in band 0."""
-    f_ref = 50e6
-    f_vco = 2 * 12 * f_ref
-    assert MODEL["F_FORCE_UP_B1"] * 1.1 < f_vco < MODEL["F_FORCE_UP_B0"]
-    pins, i2c = await setup(dut, n=12, icp_hi=1, k=7, clk_ns=20)
-    await i2c.write_regs(R_GATE, [10, 32])
+    f_ref = 40e6
+    f_vco = 2 * 13 * f_ref
+    assert MODEL["F_FORCE_UP_B1"] * 1.1 < f_vco < MODEL["F_FORCE_UP_B0"] * 0.95
+    pins, i2c = await setup(dut, n=13, preset=1, k=7, clk_ns=25)
+    await i2c.write_regs(R_GATE, [0, 32])
     await wait_lock(dut, 700)
     st = await i2c.read_reg(R_STATUS)
     dut._log.info(f"STATUS = 0x{st:02x}")
@@ -414,18 +453,22 @@ async def test_auto_recover_and_manual_band(dut):
     pins, i2c = await setup(dut)
     top = dut.user_project
     # 82 us window (G=11): longer than an I2C STATUS poll (~36 us @ 1 MHz)
-    await i2c.write_regs(R_GATE, [11, 16])
+    await i2c.write_regs(R_GATE, [1, 16])
+    # register mode first (in pin mode the pin-controlled registers ignore writes)
+    await i2c.write_regs(R_CTRL, [CTRL_I2C_MODE])
     await i2c.write_regs(R_CFG2, [CFG2_AUTO_RECOVER])  # AUTOBAND=0, VCO_BAND=0
     await i2c.write_regs(R_NINT, [10, 0, 0])
     top.up.value = Force(1)
-    await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE])
-    t0 = now_ns()
-    while True:
-        st = await i2c.read_reg(R_STATUS)
-        if st & 0x08:
-            break
-        assert now_ns() - t0 < 400_000, "recovery not triggered"
-    top.up.value = Release()
+    try:
+        await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE])
+        t0 = now_ns()
+        while True:
+            st = await i2c.read_reg(R_STATUS)
+            if st & 0x08:
+                break
+            assert now_ns() - t0 < 400_000, "recovery not triggered"
+    finally:
+        top.up.value = Release()
     dut._log.info(f"recovery active after {(now_ns() - t0) / 1000:.0f} us, STATUS=0x{st:02x}")
     assert (st >> 4) & 3 == 0 and not st & 0x01
     # PLL off: the loop filter is at VDD, the VCO and ck_mon stop
@@ -462,28 +505,29 @@ async def ck_mon_static(dut, us=10):
 async def test_force_up_dn(dut):
     """Open-loop FORCE_UP / FORCE_DN (CONFIG2 bits 4/5): up/dn held; FORCE_UP drives Vsg to
     its clamp (band maximum), both bits idle the pump (Vc and f_vco hold), FORCE_DN pulls
-    the loop filter to VDD and stops the VCO. FCNT and CK_MON measure it (no lock, no
-    AUTO_RECOVER). Released -> the VCO restarts and the loop relocks."""
+    the loop filter to VDD and stops the VCO. With CLAMP_DIS = 1, FORCE_UP drives Vc to
+    VSS, where the VCO stops. FCNT and CK_MON measure it (no lock, no AUTO_RECOVER).
+    Released -> the VCO restarts and the loop relocks."""
     f_ref = 25e6
     pins, i2c = await setup(dut)
     top = dut.user_project
-    await i2c.write_regs(R_GATE, [10, 32])
+    await i2c.write_regs(R_GATE, [0, 32])
     await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE])  # N = 16 -> 800 MHz
     await wait_lock(dut, 400)
 
     f_max = MODEL["F_FORCE_UP_B1"]  # band 1, Vsg at the clamp (post-layout)
-    await i2c.write_regs(R_GATE, [12])  # 164 us window: one count = 32 FCNT units (6.25 MHz)
+    await i2c.write_regs(R_GATE, [2])  # 164 us window: one count = 32 FCNT units (6.25 MHz)
 
-    async def check_state(name, updn, f_exp):
+    async def check_state(name, updn, f_exp, rtol=2e-3):
         assert (int(top.up.value), int(top.dn.value)) == updn, f"{name}: up/dn to pll_analog"
         await wait_window(dut, 2)
         fcnt = await read_fcnt(i2c)
         exp = 256 * f_exp / (2 * f_ref)
         dut._log.info(f"{name}: FCNT = {fcnt} -> f_vco = {2 * f_ref * fcnt / 256 / 1e6:.1f} MHz "
                       f"(expected {f_exp / 1e6:.1f} MHz)")
-        assert abs(fcnt - exp) <= 32 + 0.002 * exp, f"{name}: FCNT"
+        assert abs(fcnt - exp) <= 32 + rtol * exp, f"{name}: FCNT"
         if f_exp:
-            check_freq(dut, f"ck_mon {name}", await measure_freq(dut.ck_mon, 20), f_exp / 1024, 2e-3)
+            check_freq(dut, f"ck_mon {name}", await measure_freq(dut.ck_mon, 20), f_exp / 1024, rtol)
         else:
             assert await ck_mon_static(dut), f"{name}: ck_mon still toggling"
         st = await i2c.read_reg(R_STATUS)
@@ -503,11 +547,123 @@ async def test_force_up_dn(dut):
     await Timer(10, unit="us")
     await check_state("FORCE_DN", (0, 1), 0.0)
 
-    # release: closed loop again, the VCO restarts and relocks at 800 MHz
-    await i2c.write_regs(R_GATE, [10])
+    # CLAMP_DIS = 1: FORCE_UP runs past the clamp to the charge-pump compliance (Vc at
+    # VSS), where the ring stops (post-layout: above ~3.25 V Vsg); FORCE_DN still pulls
+    # Vc to VDD
+    assert MODEL["F_FORCE_UP_NC_B1"] == 0.0
+    await i2c.write_regs(R_LOOP_B, [loop_b(clamp_dis=1)])
+    await i2c.write_regs(R_CFG2, [CFG2_FORCE_UP | 0x01])
+    await Timer(6, unit="us")
+    await check_state("FORCE_UP, CLAMP_DIS", (1, 0), 0.0)
+    await i2c.write_regs(R_CFG2, [CFG2_FORCE_DN | 0x01])
+    await Timer(10, unit="us")
+    await check_state("FORCE_DN, CLAMP_DIS", (0, 1), 0.0)
+
+    # release: closed loop again (clamp off, then on), the VCO restarts and relocks at 800 MHz
+    await i2c.write_regs(R_GATE, [0])
     await i2c.write_regs(R_CFG2, [CFG2_AUTOBAND | CFG2_AUTO_RECOVER | 0x01])
     await wait_lock(dut, 400)
+    check_freq(dut, "ck_mon relocked (CLAMP_DIS)", await measure_freq(dut.ck_mon, 16), 2 * 16 * f_ref / 1024, 1e-3)
+    await i2c.write_regs(R_LOOP_B, [loop_b()])
+    await wait_lock(dut, 400)
     check_freq(dut, "ck_mon relocked", await measure_freq(dut.ck_mon, 16), 2 * 16 * f_ref / 1024, 1e-3)
+
+
+@cocotb.test()
+async def test_loop_settings(dut):
+    """LOOP_A / LOOP_B reach the analog macro (one-hot R1 tap, R3 bypass, dual path, ICP,
+    CP offset, clamp) and pll_dig (PFD reset delay); the loop locks at 800 MHz with several
+    settings, a write restarts the lock detection. UPDN_OUT puts up / dn on uo[5] / uo[6]."""
+    f_ref = 25e6
+    pins, i2c = await setup(dut)
+    top = dut.user_project
+    ana = top.u_pll_analog
+    await i2c.write_regs(R_GATE, [0, 32])
+    await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE])  # N = 16 -> 800 MHz
+    await wait_lock(dut, 400)
+    # (LOOP_A, LOOP_B): ICP ranges, every R1 tap, R3 in / bypassed, dual path, offsets,
+    # PFD reset delays (stable settings for f_pfd = 25 MHz)
+    cases = [(loop_a(4, 3, 0), loop_b(pfd_dly=1)),
+             (loop_a(15, 0), loop_b(cp_offset=1, pfd_dly=3)),
+             (loop_a(12, 1), loop_b(pfd_dly=2)),
+             (loop_a(9, 2), loop_b(dual=1, cp_offset=3)),
+             (loop_a(1, 4), loop_b(dual=1)),
+             (loop_a(0, 5), loop_b(dual=1, cp_offset=2))]
+    for la, lb in cases:
+        await i2c.write_regs(R_LOOP_A, [la, lb])
+        await ClockCycles(dut.clk, 20)
+        assert int(dut.lock.value) == 0, "lock must restart after a LOOP write"
+        r1 = (la >> 4) & 7
+        rs = [int(getattr(ana, f"rs{i}").value) for i in range(6)]
+        assert rs == [int(i == r1) for i in range(6)], f"R1 tap pins {rs}"
+        icp = [int(getattr(ana, f"icp{i}").value) for i in range(4)]
+        assert icp == [(la >> i) & 1 for i in range(4)], f"ICP pins {icp}"
+        assert int(ana.r3byp.value) == la >> 7
+        assert int(ana.dual.value) == lb & 1
+        assert [int(ana.cpoff0.value), int(ana.cpoff1.value)] == [(lb >> 1) & 1, (lb >> 2) & 1]
+        assert int(ana.clamp_dis.value) == 0
+        assert int(top.u_pll_dig.pfd_dly.value) == (lb >> 3) & 3
+        await wait_lock(dut, 600)
+        check_freq(dut, f"ck_mon LOOP_A=0x{la:02x} LOOP_B=0x{lb:02x}", await measure_freq(dut.ck_mon, 16),
+                   2 * 16 * f_ref / 1024, 1e-3)
+    # R1SEL = 6 / 7: no tap (C1 disconnected, for demonstration only)
+    for r1 in (6, 7):
+        await i2c.write_regs(R_LOOP_A, [loop_a(4, r1)])
+        await ClockCycles(dut.clk, 4)
+        assert [int(getattr(ana, f"rs{i}").value) for i in range(6)] == [0] * 6
+    await i2c.write_regs(R_LOOP_A, [PRESET[0], loop_b()])
+    await wait_lock(dut, 600)
+
+    # UPDN_OUT: uo[5] / uo[6] = up / dn (static while forcing), then back to I2C_MODE / FCNT_VALID
+    await i2c.write_regs(R_CLKCTRL, [CLK_MON_EN | CLK_UPDN_OUT])
+    for cfg2, exp in ((CFG2_FORCE_UP | 0x01, (1, 0)), (CFG2_FORCE_DN | 0x01, (0, 1))):
+        await i2c.write_regs(R_CFG2, [cfg2])
+        await Timer(1, unit="us")
+        u = int(dut.uo_out.value)
+        assert ((u >> 5) & 1, (u >> 6) & 1) == exp, f"UPDN_OUT pins 0x{u:02x}"
+    await i2c.write_regs(R_CFG2, [CFG2_AUTOBAND | CFG2_AUTO_RECOVER | 0x01])
+    # closed loop again: the VCO was stopped by FORCE_DN, so the PFD sends up pulses (uo[5])
+    seen = 0
+    for _ in range(2000):
+        await Timer(3, unit="ns")
+        seen |= int(dut.uo_out.value) & 0x60
+    assert seen & 0x20, "no up pulses on uo[5]"
+    await i2c.write_regs(R_CLKCTRL, [CLK_MON_EN])
+    await wait_lock(dut, 600)
+    assert int(dut.uo_out.value) & 0x60 == 0x60, "uo[5] / uo[6] = I2C_MODE / FCNT_VALID again"
+
+
+@cocotb.test()
+async def test_ref_doubler(dut):
+    """REF_DBL: the PFD runs at 2 f_ref (both clk edges), f_vco = 4 f_ref N_INT; FCNT is
+    still 256 N (the gate window counts with half the increment). Pin mode (uio[7], loop preset 1 for f_pfd = 50 MHz) and register mode."""
+    f_ref = 25e6
+    pins, i2c = await setup(dut, n=8, preset=1, dbl=1)
+    await i2c.write_regs(R_GATE, [0, 32])
+    await wait_lock(dut, 400)
+    f_vco = 4 * 8 * f_ref
+    check_freq(dut, "ck_mon (pins, REF_DBL)", await measure_freq(dut.ck_mon, 16), f_vco / 1024, 1e-3)
+    assert await i2c.read_regs(R_CTRL, 2) == [CTRL_PLL_EN | CTRL_REF_DBL, 8]
+    fcnt = await read_fcnt(i2c)
+    dut._log.info(f"FCNT = {fcnt} (expected {256 * 8})")
+    assert abs(fcnt - 256 * 8) <= 96
+    # REF_DBL pin off -> new configuration (N = 8 at 25 MHz): lock detection restarts
+    pins.dbl = 0
+    pins.apply()
+    await Timer(12, unit="us")
+    assert await i2c.read_reg(R_CTRL) == CTRL_PLL_EN
+    assert int(dut.lock.value) == 0
+    # register mode: N = 7.5 with the doubler -> 750 MHz, preset-1 loop (f_pfd = 50 MHz)
+    # (one burst from CTRL: I2C_MODE is set by the first byte, so the pin-controlled
+    # registers that follow accept the writes)
+    frac = 0x8000
+    await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE | CTRL_REF_DBL | ctrl_order(3),
+                                  7, frac & 0xFF, frac >> 8, PRESET[1], 0])
+    await wait_lock(dut, 400)
+    check_freq(dut, "ck_mon (I2C, REF_DBL, N = 7.5)", await measure_freq(dut.ck_mon, 100), 4 * 7.5 * f_ref / 1024,
+               2e-3)
+    fcnt = await read_fcnt(i2c)
+    assert abs(fcnt - 256 * 7.5) <= 96, f"FCNT {fcnt}"
 
 
 # ---------------------------------------------------------------------------
@@ -615,7 +771,7 @@ async def test_multi_channel(dut):
     MON_EN = 0 -> monitors static, FCNT / lock off."""
     f_ref = 25e6
     pins, i2c = await setup(dut)
-    await i2c.write_regs(R_GATE, [10, 32])
+    await i2c.write_regs(R_GATE, [0, 32])
     await i2c.write_regs(R_CTRL, [CTRL_PLL_EN | CTRL_I2C_MODE])  # N = 16 -> 800 MHz
     await wait_lock(dut, 400)
     f_vco = 2 * 16 * f_ref

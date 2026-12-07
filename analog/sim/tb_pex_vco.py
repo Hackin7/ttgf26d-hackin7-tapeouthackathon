@@ -13,8 +13,10 @@ PEX = os.path.join(HERE, '..', 'layout', 'build', 'pex', 'hackin7_pll_analog_pex
 PEXP = os.path.join(HERE, 'pll_analog_pex_ports.spice')
 NPROC = int(os.environ.get("NPROC", os.cpu_count() // 2))
 
-CONN = dict(band0="band0", band1="band1", ckv="ckv", cp_offset="cpo", dn="dn", icp0="i0", icp1="i1",
-            icp2="i2", pll_en="en", up="up", vss="0", vdd="vdd", vcv="vc", ckf="ckf")
+# static controls tied to "0" / "vdd": ICP 0, no offset, R1 tap 0, R3 in, single path, clamp on
+CONN = dict(band0="band0", band1="band1", ckv="ckv", dn="dn", up="up", pll_en="en", vss="0", vdd="vdd",
+            vcv="vc", ckf="ckf", icp0="0", icp1="0", icp2="0", icp3="0", cpoff0="0", cpoff1="0",
+            rs0="vdd", rs1="0", rs2="0", rs3="0", rs4="0", rs5="0", r3byp="0", dual="0", clamp_dis="0")
 
 
 def _subckt_header(text):
@@ -62,7 +64,6 @@ Vdd vdd 0 {vdd}
 {bits(["band0", "band1"], band, vdd)}Ven en 0 {vdd}
 Vup up 0 0
 Vdn dn 0 0
-{bits(["i0", "i1", "i2"], 0, vdd)}Vco cpo 0 0
 Cl ckv 0 30f
 .option method=gear reltol=1e-3
 .control

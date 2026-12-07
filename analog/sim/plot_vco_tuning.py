@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Typical-characteristics plot for the datasheet: post-layout VCO frequency versus
 control voltage for the four bands (typical corner), from pex_vco_sweep.txt and
-pex_force_sweep.txt.  Writes ../../docs/images/vco_tuning.png."""
+pex_force_sweep.txt (FORCE_UP end point at ICP = 7).  Above the last point of each band
+the ring stops.  Writes ../../docs/images/vco_tuning.png."""
 import os
 import re
 
@@ -22,16 +23,17 @@ for line in open(os.path.join(HERE, "pex_vco_sweep.txt")):
     if m:
         pts[int(m[1])].append((float(m[2]), float(m[3]) / 1e3))
 
-clamp = {}   # FORCE_UP end point: the highest frequency the loop can reach (Vc clamp)
+clamp = {}   # FORCE_UP end point at ICP = 7: the highest frequency the loop can reach (Vc clamp)
 for line in open(os.path.join(HERE, "pex_force_sweep.txt")):
-    m = re.match(r"typical\s+27C 3.3V band=(\d)\s+FORCE_UP: f_vco=\s*([\d.]+) MHz.*VDD-vc ([\d.]+)", line)
+    m = re.match(r"typical\s+27C 3.3V band=(\d) ICP= 7 CLAMP_DIS=0\s+FORCE_UP: f_vco=\s*([\d.]+) MHz.*VDD-vc ([\d.]+)",
+                 line)
     if m:
         clamp[int(m[1])] = (float(m[3]), float(m[2]) / 1e3)
 vsg_clamp = sum(v[0] for v in clamp.values()) / len(clamp)
 
 fig, ax = plt.subplots(figsize=(7.2, 4.4), dpi=150)
-ax.axvspan(vsg_clamp, 2.95, color="#f2f2f2", zorder=0, lw=0)
-ax.text(vsg_clamp + 0.03, 0.12, "beyond the Vc clamp:\nnot reached in\nclosed loop", color=INK2,
+ax.axvspan(vsg_clamp, 3.35, color="#f2f2f2", zorder=0, lw=0)
+ax.text(vsg_clamp + 0.03, 0.12, "beyond the Vc clamp:\nreached only with\nCLAMP_DIS = 1", color=INK2,
         fontsize=8, va="bottom")
 for b in range(4):
     x, y = zip(*sorted(pts[b]))
@@ -42,11 +44,11 @@ for b in range(4):
             markeredgewidth=1, zorder=4)
     ax.annotate(f"band {b}", (x[-1], y[-1]), xytext=(6, 0), textcoords="offset points",
                 va="center", fontsize=9, color=INK)
-ax.plot([], [], ls="none", marker="D", ms=6, color=INK2, label="FORCE_UP end point (clamp)")
+ax.plot([], [], ls="none", marker="D", ms=6, color=INK2, label="FORCE_UP end point (clamp, ICP = 7)")
 ax.plot([], [], ls="none", marker="o", ms=5, color=INK2, label="swept control voltage")
 
-ax.set_xlim(1.1, 2.95)
-ax.set_ylim(0, 1.5)
+ax.set_xlim(1.1, 3.35)
+ax.set_ylim(0, 1.7)
 ax.set_xlabel("Vsg = VDD - Vc  (V)", color=INK)
 ax.set_ylabel("f_vco  (GHz)", color=INK)
 ax.set_title("VCO tuning, post-layout, typical corner (27 C, 3.3 V)", color=INK, fontsize=11,

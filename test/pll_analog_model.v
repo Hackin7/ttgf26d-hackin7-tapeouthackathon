@@ -9,22 +9,28 @@
  * post-layout VCO sweep, FORCE_UP clamp); re-run it after an analog change.
  *
  * State: Vsg = VDD - V of the three loop-filter nodes (the filter is referenced to VDD and
- * the VCO is controlled by the source-gate voltage of its PMOS bias), so UP raises Vsg
+ * the VCO is controlled by the source-gate voltage of its PMOS loads), so UP raises Vsg
  * and the VCO frequency.
  *
- * Charge pump : I = Icp * (up - dn), Icp = (icp + 1) * 2.5 uA  [2.5 uA .. 20 uA],
- *               plus a constant sink of 0.15 * Icp (raises Vsg, like UP) when cp_offset = 1.
- * Loop filter : vcp: C2, and R1 in series with C1, to VDD; R3 from vcp to vcv; C3 on vcv
- *               (includes the VCO gates). Solved exactly between events (modal solution,
- *               events = every up/dn/config change and every VCO period), so the charge
- *               of short PFD pulses is integrated exactly.
- * Vsg range   : vcv (the VCO side) is clamped at VSG_MAX = 2.44 V by the source follower
- *               MCL (where FORCE_UP ends up, post-layout). vcp stays within 0 (DN pulls it
- *               to VDD) .. VSG_CP_MAX (estimated charge-pump sink compliance, ~0.3 V
- *               above ground).
- * VCO         : f_vco(Vsg) per band, linear between the post-layout sweep points (typical
- *               corner). Below the lowest Vsg that oscillated in the sweep (band 0: 1.2 V,
- *               bands 1-3: 1.5 V) the ring is stopped: ckv holds its level.
+ * Charge pump : I = Icp * (up - dn), Icp = (icp[2:0] + 1) * 2.5 uA, x ICP_HI (~8) with
+ *               icp3 [2.5 uA .. 160 uA], plus a constant sink (raises Vsg, like UP) of
+ *               {cpoff1, cpoff0} * IOFF_UNIT * (icp[2:0] + 1) * 2.5 uA.
+ * Loop filter : vcp: C2; R1 (one-hot tap rs5..0, none: C1 disconnected) to r1m: C1;
+ *               R3 (or its bypass, r3byp) to vcv: C3 (includes the VCO gates). Solved
+ *               exactly between events (modal solution per setting, events = every
+ *               up/dn/config change and every VCO period), so the charge of short PFD
+ *               pulses is integrated exactly.
+ * VCO control : v_ctl = Vsg(vcv) (dual = 0) or (Vsg(vcv) + Vsg(r1m)) / 2 (dual = 1: the
+ *               coarse half of the VCO loads follows the C1 node).
+ * Clamps      : with clamp_dis = 0, vcv and r1m are clamped at VSG_MAX by the source
+ *               followers MCL / MCL2 (where FORCE_UP ends up, post-layout). vcp stays
+ *               within 0 (DN pulls it to VDD) .. VSG_CP_MAX (charge-pump sink compliance,
+ *               where FORCE_UP ends up with clamp_dis = 1).
+ * VCO         : f_vco(v_ctl) per band, linear between the post-layout sweep points
+ *               (typical corner), extrapolated above the last point (clamp off). Below
+ *               the lowest Vsg that oscillated in the sweep the ring is stopped: ckv
+ *               holds its level. The model has no speed limit: with the clamp off the
+ *               real dividers may fail long before the model's VCO stops rising.
  * ckv         : f_vco / 2 (divide-by-2 inside the macro). ckv edges are scheduled from an
  *               ideal (real-valued) phase, so the 1 ps simulator resolution does not
  *               accumulate frequency error.
@@ -46,78 +52,109 @@ module hackin7_pll_analog (
     input  wire icp0,
     input  wire icp1,
     input  wire icp2,
-    input  wire cp_offset,
+    input  wire icp3,
+    input  wire cpoff0,
+    input  wire cpoff1,
     input  wire band0,
     input  wire band1,
+    input  wire rs0,
+    input  wire rs1,
+    input  wire rs2,
+    input  wire rs3,
+    input  wire rs4,
+    input  wire rs5,
+    input  wire r3byp,
+    input  wire dual,
+    input  wire clamp_dis,
     output reg  ckv
 );
 `include "pll_analog_params.vh"
 
-  localparam real T_POLL     = 1.0;  // ns, re-check of a stopped ring
-  localparam real VSG_CP_MAX = 3.0;  // V, charge-pump sink compliance (estimate)
+  localparam real T_POLL = 1.0;  // ns, re-check of a stopped ring
 
-  wire [2:0] icp      = {icp2, icp1, icp0};
+  wire [3:0] icp      = {icp3, icp2, icp1, icp0};
+  wire [1:0] cpoff    = {cpoff1, cpoff0};
   wire [1:0] vco_band = {band1, band0};
+  // R1 tap: the lowest selected one (rs is one-hot from the top level), 6 = no tap
+  wire [2:0] r1tap    = rs0 ? 3'd0 : rs1 ? 3'd1 : rs2 ? 3'd2 : rs3 ? 3'd3 :
+                        rs4 ? 3'd4 : rs5 ? 3'd5 : 3'd6;
+  wire [4:0] lf_idx   = {r1tap, r3byp === 1'b1, dual === 1'b1};
 
-  real vsg_cp;  // Vsg at the charge-pump output (vcp) [V]
-  real vsg_c1;  // Vsg across C1 [V]
-  real vsg;     // Vsg at the VCO control input (vcv) [V]
+  real x0;      // Vsg at the charge-pump output (vcp) [V]
+  real x1;      // Vsg at the C1 node (r1m) [V]
+  real x2;      // Vsg at the VCO fine-control node (vcv) [V]
+  real v_ctl;   // Vsg seen by the VCO [V]
   real i_cp;    // charge-pump current since t_last, positive raises Vsg [A]
   real t_last;  // time of the last state update [s]
   real f_vco;   // VCO frequency [Hz], 0 = stopped
   real t_next;  // ideal time of the next ckv edge [ns]
 
-  // advance the loop filter to the current simulation time
+  function real phi(input real l, input real dt);   // integral of exp(l t) over dt
+    phi = (l == 0.0) ? dt : ($exp(l * dt) - 1.0) / l;
+  endfunction
+
+  // advance the loop filter to the current simulation time (with the loaded setting)
   task advance;
-    real dt, z0, z1, z2, e1, e2;
+    real dt, z0, z1, z2;
     begin
       dt = $realtime * 1.0e-9 - t_last;
       if (pll_en !== 1'b1) begin
-        vsg_cp = 0.0;
-        vsg_c1 = 0.0;
-        vsg    = 0.0;
+        x0 = 0.0;
+        x1 = 0.0;
+        x2 = 0.0;
       end else if (dt > 0.0) begin
-        z0 = LF_W00 * vsg_cp + LF_W01 * vsg_c1 + LF_W02 * vsg;
-        z1 = LF_W10 * vsg_cp + LF_W11 * vsg_c1 + LF_W12 * vsg;
-        z2 = LF_W20 * vsg_cp + LF_W21 * vsg_c1 + LF_W22 * vsg;
-        e1 = $exp(LF_L1 * dt);
-        e2 = $exp(LF_L2 * dt);
-        z0 = z0 + LF_G0 * i_cp * dt;
-        z1 = e1 * z1 + (e1 - 1.0) / LF_L1 * LF_G1 * i_cp;
-        z2 = e2 * z2 + (e2 - 1.0) / LF_L2 * LF_G2 * i_cp;
-        vsg_cp = LF_V00 * z0 + LF_V01 * z1 + LF_V02 * z2;
-        vsg_c1 = LF_V10 * z0 + LF_V11 * z1 + LF_V12 * z2;
-        vsg    = LF_V20 * z0 + LF_V21 * z1 + LF_V22 * z2;
-        // clamps: MCL sources the excess charge of vcv; the charge pump cannot drive vcp
-        // past its compliance (event spacing << R3*C3, R1*C2: clamping at the events is
-        // accurate)
-        if (vsg > VSG_MAX)       vsg = VSG_MAX;
-        if (vsg_cp > VSG_CP_MAX) vsg_cp = VSG_CP_MAX;
-        if (vsg_cp < 0.0)        vsg_cp = 0.0;
+        z0 = LF_W00 * x0 + LF_W01 * x1 + LF_W02 * x2;
+        z1 = LF_W10 * x0 + LF_W11 * x1 + LF_W12 * x2;
+        z2 = LF_W20 * x0 + LF_W21 * x1 + LF_W22 * x2;
+        z0 = $exp(LF_L0 * dt) * z0 + phi(LF_L0, dt) * LF_G0 * i_cp;
+        z1 = $exp(LF_L1 * dt) * z1 + phi(LF_L1, dt) * LF_G1 * i_cp;
+        z2 = $exp(LF_L2 * dt) * z2 + phi(LF_L2, dt) * LF_G2 * i_cp;
+        x0 = LF_V00 * z0 + LF_V01 * z1 + LF_V02 * z2;
+        x1 = LF_V10 * z0 + LF_V11 * z1 + LF_V12 * z2;
+        x2 = LF_V20 * z0 + LF_V21 * z1 + LF_V22 * z2;
+        // clamps: MCL / MCL2 source the excess charge of vcv / r1m; the charge pump cannot
+        // drive vcp past its compliance (event spacing << the filter time constants:
+        // clamping at the events is accurate)
+        if (clamp_dis !== 1'b1) begin
+          if (x2 > VSG_MAX) x2 = VSG_MAX;
+          if (x1 > VSG_MAX) x1 = VSG_MAX;
+        end
+        if (x0 > VSG_CP_MAX) x0 = VSG_CP_MAX;
+        if (x0 < 0.0)        x0 = 0.0;
       end
+      v_ctl  = (dual === 1'b1) ? 0.5 * (x1 + x2) : x2;
       t_last = $realtime * 1.0e-9;
     end
   endtask
 
   initial begin
-    vsg_cp = 0.0;
-    vsg_c1 = 0.0;
-    vsg    = 0.0;
+    x0     = 0.0;
+    x1     = 0.0;
+    x2     = 0.0;
+    v_ctl  = 0.0;
     i_cp   = 0.0;
     t_last = 0.0;
     f_vco  = 0.0;
     t_next = 0.0;
     ckv    = 1'b0;
+    lf_load(5'd26);   // until the inputs are known: R1 tap 6 (none), R3_BYP = 1
+  end
+
+  // loop-filter setting: advance with the old one, then switch
+  always @(lf_idx) begin
+    advance;
+    lf_load(lf_idx);
   end
 
   // charge pump: update the current at every input change
-  always @(up or dn or pll_en or icp or cp_offset) begin
+  always @(up or dn or pll_en or icp or cpoff) begin
     advance;
     if (pll_en !== 1'b1) begin
       i_cp = 0.0;
     end else begin
-      i_cp = ICP_UNIT * (icp + 1) * (((up === 1'b1) ? 1.0 : 0.0) - ((dn === 1'b1) ? 1.0 : 0.0)
-                                     + ((cp_offset === 1'b1) ? IOFF_FRAC : 0.0));
+      i_cp = ICP_UNIT * (icp[2:0] + 1) * (((icp[3] === 1'b1) ? ICP_HI : 1.0)
+                                          * (((up === 1'b1) ? 1.0 : 0.0) - ((dn === 1'b1) ? 1.0 : 0.0))
+                                          + cpoff * IOFF_UNIT);
     end
   end
 
@@ -130,7 +167,7 @@ module hackin7_pll_analog (
       t_next = $realtime;
     end else begin
       advance;
-      f_vco = vco_freq(vco_band, vsg);
+      f_vco = vco_freq(vco_band, v_ctl);
       if (f_vco <= 0.0) begin
         #(T_POLL);                  // ring stopped (Vsg below its start-up value)
         t_next = $realtime;
