@@ -16,7 +16,7 @@ its own frequency and a programmable **phase offset**. A host configures everyth
 through the input pins.
 
 Terms in **bold** are standard names that you can look up in a textbook or online; most of them also appear in the
-[Glossary](#glossary) at the end. A datasheet in the format of commercial clock-synthesizer parts, with
+*Glossary* section at the end. A datasheet in the format of commercial clock-synthesizer parts, with
 electrical characteristics and bit-level register descriptions, is in [datasheet.md](datasheet.md).
 
 ### What a PLL does
@@ -185,7 +185,7 @@ This part handles everything that does not need to be fast: configuration, measu
 * **Lock detect**: LOCK = 1 after two consecutive windows with |FCNT - 256 * N| <= 4 * TOL, where N_FRAC is
   truncated to 8 bits for the comparison. The first window outside the tolerance clears LOCK, and every
   configuration change restarts the detector.
-* **AUTOBAND**: the VCO has four overlapping frequency **bands** (see [Analog design](#analog-design)). If there is
+* **AUTOBAND**: the VCO has four overlapping frequency **bands** (see the *Analog design* section). If there is
   no lock after 4 windows in the current band, the search moves to the next band in the order 1, 2, 0, 3, 1, ...
   and stops when lock is achieved.
 * **AUTO_RECOVER**: if the PLL is not locked and FCNT exceeds 1.25 * expected (integer resolution) for 2
@@ -207,7 +207,7 @@ This part handles everything that does not need to be fast: configuration, measu
 |---|---|
 | reference f_ref (`clk`) | 10-50 MHz, 25 MHz typical. The slow-corner timing (ss, 125 C) of the TT-side logic closes up to 25 MHz |
 | N = N_INT + N_FRAC/2^16 | N_k = N_INT + y_k must stay in 4..511: N_INT >= 4 for integer-N, N_INT >= 7 for MASH-3. Not clamped: out-of-range values give wrong or wrapped divisions, but nothing locks up |
-| f_vco | typical silicon: 300 MHz-1.25 GHz in four overlapping bands, see [Analog design](#analog-design). The upper end is set by the Vc clamp, and the dividers are timed to f_vco = 1.43 GHz |
+| f_vco | typical silicon: 300 MHz-1.25 GHz in four overlapping bands, see the *Analog design* section. The upper end is set by the Vc clamp, and the dividers are timed to f_vco = 1.43 GHz |
 | frequency resolution | 2 * f_ref / 2^16 (763 Hz at 25 MHz) |
 | clock channels | f_vco / 2^(K+1), K = 0..7, phase step 1 / f_vco (PHASE in 2/f_vco steps plus HALF) |
 | FCNT | 16 bit, 8.8 fixed point, N <= 255.99 |
