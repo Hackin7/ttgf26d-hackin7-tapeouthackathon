@@ -30,12 +30,23 @@ def make_ports():
     open(PEXP, 'w').write(s)
 
 
+RAMP = os.environ.get("RAMP", "0") == "1"
+
+
+def vc_src(vsg, vdd):
+    """forced control voltage; RAMP=1 starts the ring at Vsg = 1.6 V and ramps to the target
+    within 8 ns (as the loop does), instead of starting from the DC point at the target."""
+    if RAMP:
+        return f"PWL(0 {vdd - 1.6} 2n {vdd - 1.6} 8n {vdd - vsg})"
+    return f"{vdd - vsg}"
+
+
 def net(vsg, band, corner='typical', temp=27, vdd=3.3, out='w.dat', tstop=30e-9):
     b0, b1 = band & 1, (band >> 1) & 1
     return header(corner, temp) + f"""
 .include {PEXP}
 Vdd vdd 0 {vdd}
-Vc vc 0 {vdd - vsg}
+Vc vc 0 {vc_src(vsg, vdd)}
 XA {" ".join(CONN[p] for p in PORTS)} pll_analog
 Vb0 band0 0 {b0 * vdd}
 Vb1 band1 0 {b1 * vdd}
