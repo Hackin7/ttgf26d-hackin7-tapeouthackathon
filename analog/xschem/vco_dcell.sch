@@ -60,7 +60,7 @@ N 820 -130 820 -110 {lab=outp}
 C {devices/lab_pin.sym} 820 -110 1 0 {name=l19 sig_type=std_logic lab=outp}
 N 820 -160 840 -160 {lab=vdd}
 C {devices/lab_pin.sym} 840 -160 0 1 {name=l20 sig_type=std_logic lab=vdd}
-C {symbols/nfet_03v3.sym} 1000 -160 0 0 {name=MC0p L=1.1u W=8u nf=2 m=1 model=nfet_03v3 spiceprefix=X ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+C {symbols/nfet_03v3.sym} 1000 -160 0 0 {name=MC0p L=4.4u W=2u nf=1 m=1 model=nfet_03v3 spiceprefix=X ad=0.36p as=0.36p pd=4.36u ps=4.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
 N 1020 -190 1020 -210 {lab=x0p}
 C {devices/lab_pin.sym} 1020 -210 3 0 {name=l21 sig_type=std_logic lab=x0p}
 N 980 -160 960 -160 {lab=outp}
@@ -78,7 +78,7 @@ N 20 50 20 70 {lab=vss}
 C {devices/lab_pin.sym} 20 70 1 0 {name=l27 sig_type=std_logic lab=vss}
 N 20 20 40 20 {lab=vss}
 C {devices/lab_pin.sym} 40 20 0 1 {name=l28 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 200 20 0 0 {name=MC1p L=2.2u W=8u nf=2 m=1 model=nfet_03v3 spiceprefix=X ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+C {symbols/nfet_03v3.sym} 200 20 0 0 {name=MC1p L=4.4u W=4u nf=1 m=1 model=nfet_03v3 spiceprefix=X ad=0.72p as=0.72p pd=8.36u ps=8.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
 N 220 -10 220 -30 {lab=x1p}
 C {devices/lab_pin.sym} 220 -30 3 0 {name=l29 sig_type=std_logic lab=x1p}
 N 180 20 160 20 {lab=outp}
@@ -114,7 +114,7 @@ N 820 50 820 70 {lab=outn}
 C {devices/lab_pin.sym} 820 70 1 0 {name=l43 sig_type=std_logic lab=outn}
 N 820 20 840 20 {lab=vdd}
 C {devices/lab_pin.sym} 840 20 0 1 {name=l44 sig_type=std_logic lab=vdd}
-C {symbols/nfet_03v3.sym} 1000 20 0 0 {name=MC0n L=1.1u W=8u nf=2 m=1 model=nfet_03v3 spiceprefix=X ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+C {symbols/nfet_03v3.sym} 1000 20 0 0 {name=MC0n L=4.4u W=2u nf=1 m=1 model=nfet_03v3 spiceprefix=X ad=0.36p as=0.36p pd=4.36u ps=4.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
 N 1020 -10 1020 -30 {lab=x0n}
 C {devices/lab_pin.sym} 1020 -30 3 0 {name=l45 sig_type=std_logic lab=x0n}
 N 980 20 960 20 {lab=outn}
@@ -132,7 +132,7 @@ N 20 230 20 250 {lab=vss}
 C {devices/lab_pin.sym} 20 250 1 0 {name=l51 sig_type=std_logic lab=vss}
 N 20 200 40 200 {lab=vss}
 C {devices/lab_pin.sym} 40 200 0 1 {name=l52 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 200 200 0 0 {name=MC1n L=2.2u W=8u nf=2 m=1 model=nfet_03v3 spiceprefix=X ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+C {symbols/nfet_03v3.sym} 200 200 0 0 {name=MC1n L=4.4u W=4u nf=1 m=1 model=nfet_03v3 spiceprefix=X ad=0.72p as=0.72p pd=8.36u ps=8.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
 N 220 170 220 150 {lab=x1n}
 C {devices/lab_pin.sym} 220 150 3 0 {name=l53 sig_type=std_logic lab=x1n}
 N 180 200 160 200 {lab=outn}

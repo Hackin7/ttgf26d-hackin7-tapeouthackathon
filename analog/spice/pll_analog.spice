@@ -6,15 +6,15 @@ XM2 outp inn tail vss nfet_03v3 w=8u l=0.28u nf=2 m=1 ad=0.72p as=1.44p pd=8.36u
 XMT tail vbn vss vss nfet_03v3 w=16u l=0.5u nf=4 m=1 ad=1.44p as=2.16p pd=16.72u ps=25.08u
 XMLpa outp outp vdd vdd pfet_03v3 w=8u l=0.35u nf=2 m=1 ad=0.72p as=1.44p pd=8.36u ps=16.72u
 XMLpb outp vc vdd vdd pfet_03v3 w=8u l=0.35u nf=2 m=1 ad=0.72p as=1.44p pd=8.36u ps=16.72u
-XMC0p x0p outp x0p vss nfet_03v3 w=8u l=1.1u nf=2 m=1 ad=0.72p as=1.44p pd=8.36u ps=16.72u
+XMC0p x0p outp x0p vss nfet_03v3 w=2u l=4.4u nf=1 m=1 ad=0.36p as=0.36p pd=4.36u ps=4.36u
 XMS0p x0p b0 vss vss nfet_03v3 w=3u l=0.28u nf=1 m=1 ad=0.54p as=0.54p pd=6.36u ps=6.36u
-XMC1p x1p outp x1p vss nfet_03v3 w=8u l=2.2u nf=2 m=1 ad=0.72p as=1.44p pd=8.36u ps=16.72u
+XMC1p x1p outp x1p vss nfet_03v3 w=4u l=4.4u nf=1 m=1 ad=0.72p as=0.72p pd=8.36u ps=8.36u
 XMS1p x1p b1 vss vss nfet_03v3 w=6u l=0.28u nf=2 m=1 ad=0.54p as=1.08p pd=6.36u ps=12.72u
 XMLna outn outn vdd vdd pfet_03v3 w=8u l=0.35u nf=2 m=1 ad=0.72p as=1.44p pd=8.36u ps=16.72u
 XMLnb outn vc vdd vdd pfet_03v3 w=8u l=0.35u nf=2 m=1 ad=0.72p as=1.44p pd=8.36u ps=16.72u
-XMC0n x0n outn x0n vss nfet_03v3 w=8u l=1.1u nf=2 m=1 ad=0.72p as=1.44p pd=8.36u ps=16.72u
+XMC0n x0n outn x0n vss nfet_03v3 w=2u l=4.4u nf=1 m=1 ad=0.36p as=0.36p pd=4.36u ps=4.36u
 XMS0n x0n b0 vss vss nfet_03v3 w=3u l=0.28u nf=1 m=1 ad=0.54p as=0.54p pd=6.36u ps=6.36u
-XMC1n x1n outn x1n vss nfet_03v3 w=8u l=2.2u nf=2 m=1 ad=0.72p as=1.44p pd=8.36u ps=16.72u
+XMC1n x1n outn x1n vss nfet_03v3 w=4u l=4.4u nf=1 m=1 ad=0.72p as=0.72p pd=8.36u ps=8.36u
 XMS1n x1n b1 vss vss nfet_03v3 w=6u l=0.28u nf=2 m=1 ad=0.54p as=1.08p pd=6.36u ps=12.72u
 .ends vco_dcell
 
@@ -143,6 +143,8 @@ XXEN1p enb pll_en vdd vdd pfet_03v3 w=2u l=0.28u nf=1 m=1 ad=0.36p as=0.36p pd=4
 XXEN1n enb pll_en vss vss nfet_03v3 w=1u l=0.28u nf=1 m=1 ad=0.18p as=0.18p pd=2.36u ps=2.36u
 XXEN2p en enb vdd vdd pfet_03v3 w=2u l=0.28u nf=1 m=1 ad=0.36p as=0.36p pd=4.36u ps=4.36u
 XXEN2n en enb vss vss nfet_03v3 w=1u l=0.28u nf=1 m=1 ad=0.18p as=0.18p pd=2.36u ps=2.36u
+XDCN vss vdd vss vss nfet_03v3 w=466.44u l=2u nf=104 m=1 ad=41.98p as=42.79p pd=485.2u ps=494.5u
+XDCP vdd vss vdd vdd pfet_03v3 w=269.1u l=2u nf=60 m=1 ad=24.22p as=25.03p pd=279.9u ps=289.2u
 XCPB vdd vss en enb icp0 icp1 icp2 vbncp vbpcp vclg cp_bias
 XCP vdd vss up dn vbncp vbpcp cp_offset vcp cp
 XLF vdd vss en vclg vcp vcv lf

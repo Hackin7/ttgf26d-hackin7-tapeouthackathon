@@ -5,7 +5,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 from spicelib import header, run, freq
 HERE = os.path.dirname(os.path.abspath(__file__))
-LIB = os.path.join(HERE, '..', 'spice', 'pll_analog.spice')
+LIB = os.environ.get('LIB', os.path.join(HERE, '..', 'spice', 'pll_analog.spice'))
 
 def net(vc, band, corner='typical', temp=27, vdd=3.3, tstop=40, cload=40):
     b0, b1 = band & 1, (band >> 1) & 1

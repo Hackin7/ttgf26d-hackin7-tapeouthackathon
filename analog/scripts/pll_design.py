@@ -10,7 +10,9 @@ Every device is (name, model, pins, params).  Pin order per model:
   nfet / pfet : d g s b       (w, l in um, nf fingers)
   res         : p m b         (w, l in um, model ppolyf_u_1k)
 """
+import json
 import math
+import os
 
 
 NF = "nfet_03v3"
@@ -33,8 +35,8 @@ def _nf(w, nf):
     return max(nf, math.ceil(w / WF_MAX - 1e-9))
 
 
-def n(name, d, g, s, b="vss", w=1.0, l=0.28, nf=1, m=1):
-    return (name, NF, dict(d=d, g=g, s=s, b=b), dict(w=w, l=l, nf=_nf(w, nf), m=m))
+def n(name, d, g, s, b="vss", w=1.0, l=0.28, nf=1, m=1, auto_nf=True):
+    return (name, NF, dict(d=d, g=g, s=s, b=b), dict(w=w, l=l, nf=_nf(w, nf) if auto_nf else nf, m=m))
 
 
 def p(name, d, g, s, b="vdd", w=1.0, l=0.28, nf=1, m=1, auto_nf=True):
@@ -54,10 +56,11 @@ def inv(name, a, y, wp, wn, l=0.28, vdd="vdd", vss="vss"):
 # VCO delay cell: Maneatis-style symmetric-load differential stage.
 #   loads  : diode PMOS || PMOS biased by vc  (swing VDD .. vc, VDD referenced)
 #   tail   : NMOS biased by vbn from the replica bias
-#   band   : switched MOS capacitors on both outputs (b0 ~24 fF, b1 ~48 fF)
+#   band   : switched MOS capacitors on both outputs (b0 ~24 fF, b1 ~48 fF); long, narrow
+#            gates keep the switch-side junction small, so a switched-off cap loads the ring less
 # ---------------------------------------------------------------------------
 VCO = dict(win=8.0, lin=0.28, nfin=2, wt=16.0, lt=0.5, nft=4,
-           wl=8.0, ll=0.35, nfl=2, wc0=8.0, lc0=1.1, wc1=8.0, lc1=2.2, wsw0=3.0, wsw1=6.0)
+           wl=8.0, ll=0.35, nfl=2, wc0=2.0, lc0=4.4, wc1=4.0, lc1=4.4, wsw0=3.0, wsw1=6.0)
 d = []
 d += [n("M1", "outn", "inp", "tail", w=VCO["win"], l=VCO["lin"], nf=VCO["nfin"]),
       n("M2", "outp", "inn", "tail", w=VCO["win"], l=VCO["lin"], nf=VCO["nfin"]),
@@ -68,7 +71,7 @@ for side in ("p", "n"):
           p("ML%sb" % side, o, "vc", "vdd", w=VCO["wl"], l=VCO["ll"], nf=VCO["nfl"])]
     for bit, (wc, lc, ws) in enumerate([(VCO["wc0"], VCO["lc0"], VCO["wsw0"]), (VCO["wc1"], VCO["lc1"], VCO["wsw1"])]):
         x = "x%d%s" % (bit, side)
-        d += [n("MC%d%s" % (bit, side), x, o, x, w=wc, l=lc, nf=2),
+        d += [n("MC%d%s" % (bit, side), x, o, x, w=wc, l=lc, nf=1),
               n("MS%d%s" % (bit, side), x, "b%d" % bit, "vss", w=ws, l=0.28, nf=1 if ws <= 4 else 2)]
 subckt("vco_dcell", ["vdd", "vss", "inp", "inn", "outp", "outn", "vbn", "vc", "b0", "b1"], d)
 
@@ -79,14 +82,16 @@ subckt("vco_bias", ["vdd", "vss", "vc", "vbn", "enb"], [
     n("MBEN", "vbn", "enb", "vss", w=2.0, l=0.28),
 ])
 
-# 4-stage ring (last stage crossed)
+# Ring of VCO_STAGES differential cells, last stage crossed (one net inversion).
+VCO_STAGES = int(os.environ.get("VCO_STAGES", "4"))
+_ring = []
+for k in range(VCO_STAGES):
+    last = k == VCO_STAGES - 1
+    _ring.append((f"X{k}", "vco_dcell", dict(vdd="vdd", vss="vss", inp=f"p{k}", inn=f"n{k}",
+                                            outp="n0" if last else f"p{k+1}", outn="p0" if last else f"n{k+1}",
+                                            vbn="vbn", vc="vc", b0="b0", b1="b1")))
 subckt("vco", ["vdd", "vss", "vc", "b0", "b1", "enb", "p0", "n0", "vbn"], [], insts=[
-    ("XB", "vco_bias", dict(vdd="vdd", vss="vss", vc="vc", vbn="vbn", enb="enb")),
-    ("X0", "vco_dcell", dict(vdd="vdd", vss="vss", inp="p0", inn="n0", outp="p1", outn="n1", vbn="vbn", vc="vc", b0="b0", b1="b1")),
-    ("X1", "vco_dcell", dict(vdd="vdd", vss="vss", inp="p1", inn="n1", outp="p2", outn="n2", vbn="vbn", vc="vc", b0="b0", b1="b1")),
-    ("X2", "vco_dcell", dict(vdd="vdd", vss="vss", inp="p2", inn="n2", outp="p3", outn="n3", vbn="vbn", vc="vc", b0="b0", b1="b1")),
-    ("X3", "vco_dcell", dict(vdd="vdd", vss="vss", inp="p3", inn="n3", outp="n0", outn="p0", vbn="vbn", vc="vc", b0="b0", b1="b1")),
-])
+    ("XB", "vco_bias", dict(vdd="vdd", vss="vss", vc="vc", vbn="vbn", enb="enb")), *_ring])
 
 # ---------------------------------------------------------------------------
 # Differential (VDD..vc swing) to CMOS converter.
@@ -219,6 +224,15 @@ subckt("div2", ["vdd", "vss", "ck", "out"], d)
 # Top: pll_analog
 # ---------------------------------------------------------------------------
 d = inv("XEN1", "pll_en", "enb", 2.0, 1.0) + inv("XEN2", "enb", "en", 2.0, 1.0)
+# Supply decoupling: the layout fills every free row slot with vdd-vss MOS capacitors
+# (NMOS gate=vdd in N rows, PMOS gate=vss in P rows).  analog/layout/pnr.py records
+# their totals in decap.json so that LVS and the simulations include them.
+_DCJ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "decap.json")
+DECAP = json.load(open(_DCJ)) if os.path.exists(_DCJ) else {}
+if DECAP.get("n"):
+    d.append(n("DCN", "vss", "vdd", "vss", w=DECAP["n"]["w"], l=DECAP["n"]["l"], nf=DECAP["n"]["nf"], auto_nf=False))
+if DECAP.get("p"):
+    d.append(p("DCP", "vdd", "vss", "vdd", w=DECAP["p"]["w"], l=DECAP["p"]["l"], nf=DECAP["p"]["nf"], auto_nf=False))
 subckt("pll_analog",
        ["vdd", "vss", "up", "dn", "pll_en", "icp0", "icp1", "icp2", "cp_offset", "band0", "band1", "ckv"],
        d,

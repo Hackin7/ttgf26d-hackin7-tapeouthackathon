@@ -9,11 +9,16 @@ XXEN2p en enb vdd vdd pfet_03v3 L=0.28u W=2u nf=1 ad=0.36p as=0.36p pd=4.36u ps=
 + sa=0 sb=0 sd=0 m=1
 XXEN2n en enb vss vss nfet_03v3 L=0.28u W=1u nf=1 ad=0.18p as=0.18p pd=2.36u ps=2.36u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
+XDCN vss vdd vss vss nfet_03v3 L=2u W=466.44u nf=104 ad=41.98p as=42.79p pd=485.2u ps=494.5u nrd=0
++ nrs=0 sa=0 sb=0 sd=0 m=1
+XDCP vdd vss vdd vdd pfet_03v3 L=2u W=269.1u nf=60 ad=24.22p as=25.03p pd=279.9u ps=289.2u nrd=0
++ nrs=0 sa=0 sb=0 sd=0 m=1
 XCPB vdd vss en enb icp0 icp1 icp2 vbncp vbpcp vclg cp_bias
 XCP vdd vss up dn vbncp vbpcp cp_offset vcp cp
 XLF vdd vss en vclg vcp vcv lf
 XVCO vdd vss vcv band0 band1 enb p0 n0 vbn vco
-XD2S vdd vss p0 n0 vcv enb ckv d2s
+XD2S vdd vss p0 n0 vcv enb ckf d2s
+XDIV vdd vss ckf ckv div2
 .ends
 
 * expanding   symbol:  cp_bias.sym # of pins=10
@@ -203,6 +208,40 @@ XXO2n out c vss vss nfet_03v3 L=0.28u W=4u nf=1 ad=0.72p as=0.72p pd=8.36u ps=8.
 .ends
 
 
+* expanding   symbol:  div2.sym # of pins=4
+** sym_path: /home/user/ttgf26d-hackin7-tapeouthackathon/analog/xschem/div2.sym
+** sch_path: /home/user/ttgf26d-hackin7-tapeouthackathon/analog/xschem/div2.sch
+.subckt div2 vdd vss ck out
+*.PININFO vdd:B vss:B ck:I out:O
+XMP1 a qb vdd vdd pfet_03v3 L=0.28u W=3u nf=1 ad=0.54p as=0.54p pd=6.36u ps=6.36u nrd=0 nrs=0 sa=0
++ sb=0 sd=0 m=1
+XMP2 x ck a vdd pfet_03v3 L=0.28u W=3u nf=1 ad=0.54p as=0.54p pd=6.36u ps=6.36u nrd=0 nrs=0 sa=0
++ sb=0 sd=0 m=1
+XMN1 x qb vss vss nfet_03v3 L=0.28u W=2u nf=1 ad=0.36p as=0.36p pd=4.36u ps=4.36u nrd=0 nrs=0 sa=0
++ sb=0 sd=0 m=1
+XMP3 y ck vdd vdd pfet_03v3 L=0.28u W=3u nf=1 ad=0.54p as=0.54p pd=6.36u ps=6.36u nrd=0 nrs=0 sa=0
++ sb=0 sd=0 m=1
+XMN2 y x b vss nfet_03v3 L=0.28u W=2u nf=1 ad=0.36p as=0.36p pd=4.36u ps=4.36u nrd=0 nrs=0 sa=0 sb=0
++ sd=0 m=1
+XMN3 b ck vss vss nfet_03v3 L=0.28u W=2u nf=1 ad=0.36p as=0.36p pd=4.36u ps=4.36u nrd=0 nrs=0 sa=0
++ sb=0 sd=0 m=1
+XMP4 qb y vdd vdd pfet_03v3 L=0.28u W=3u nf=1 ad=0.54p as=0.54p pd=6.36u ps=6.36u nrd=0 nrs=0 sa=0
++ sb=0 sd=0 m=1
+XMN4 qb ck c vss nfet_03v3 L=0.28u W=2u nf=1 ad=0.36p as=0.36p pd=4.36u ps=4.36u nrd=0 nrs=0 sa=0
++ sb=0 sd=0 m=1
+XMN5 c y vss vss nfet_03v3 L=0.28u W=2u nf=1 ad=0.36p as=0.36p pd=4.36u ps=4.36u nrd=0 nrs=0 sa=0
++ sb=0 sd=0 m=1
+XXB1p o1 qb vdd vdd pfet_03v3 L=0.28u W=2u nf=1 ad=0.36p as=0.36p pd=4.36u ps=4.36u nrd=0 nrs=0 sa=0
++ sb=0 sd=0 m=1
+XXB1n o1 qb vss vss nfet_03v3 L=0.28u W=1u nf=1 ad=0.18p as=0.18p pd=2.36u ps=2.36u nrd=0 nrs=0 sa=0
++ sb=0 sd=0 m=1
+XXB2p out o1 vdd vdd pfet_03v3 L=0.28u W=6u nf=2 ad=0.54p as=1.08p pd=6.36u ps=12.72u nrd=0 nrs=0
++ sa=0 sb=0 sd=0 m=1
+XXB2n out o1 vss vss nfet_03v3 L=0.28u W=3u nf=1 ad=0.54p as=0.54p pd=6.36u ps=6.36u nrd=0 nrs=0
++ sa=0 sb=0 sd=0 m=1
+.ends
+
+
 * expanding   symbol:  vco_bias.sym # of pins=5
 ** sym_path: /home/user/ttgf26d-hackin7-tapeouthackathon/analog/xschem/vco_bias.sym
 ** sch_path: /home/user/ttgf26d-hackin7-tapeouthackathon/analog/xschem/vco_bias.sch
@@ -232,11 +271,11 @@ XMLpa outp outp vdd vdd pfet_03v3 L=0.35u W=8u nf=2 ad=0.72p as=1.44p pd=8.36u p
 + sa=0 sb=0 sd=0 m=1
 XMLpb outp vc vdd vdd pfet_03v3 L=0.35u W=8u nf=2 ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
-XMC0p x0p outp x0p vss nfet_03v3 L=1.1u W=8u nf=2 ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0
+XMC0p x0p outp x0p vss nfet_03v3 L=4.4u W=2u nf=1 ad=0.36p as=0.36p pd=4.36u ps=4.36u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
 XMS0p x0p b0 vss vss nfet_03v3 L=0.28u W=3u nf=1 ad=0.54p as=0.54p pd=6.36u ps=6.36u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
-XMC1p x1p outp x1p vss nfet_03v3 L=2.2u W=8u nf=2 ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0
+XMC1p x1p outp x1p vss nfet_03v3 L=4.4u W=4u nf=1 ad=0.72p as=0.72p pd=8.36u ps=8.36u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
 XMS1p x1p b1 vss vss nfet_03v3 L=0.28u W=6u nf=2 ad=0.54p as=1.08p pd=6.36u ps=12.72u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
@@ -244,11 +283,11 @@ XMLna outn outn vdd vdd pfet_03v3 L=0.35u W=8u nf=2 ad=0.72p as=1.44p pd=8.36u p
 + sa=0 sb=0 sd=0 m=1
 XMLnb outn vc vdd vdd pfet_03v3 L=0.35u W=8u nf=2 ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
-XMC0n x0n outn x0n vss nfet_03v3 L=1.1u W=8u nf=2 ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0
+XMC0n x0n outn x0n vss nfet_03v3 L=4.4u W=2u nf=1 ad=0.36p as=0.36p pd=4.36u ps=4.36u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
 XMS0n x0n b0 vss vss nfet_03v3 L=0.28u W=3u nf=1 ad=0.54p as=0.54p pd=6.36u ps=6.36u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
-XMC1n x1n outn x1n vss nfet_03v3 L=2.2u W=8u nf=2 ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0
+XMC1n x1n outn x1n vss nfet_03v3 L=4.4u W=4u nf=1 ad=0.72p as=0.72p pd=8.36u ps=8.36u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
 XMS1n x1n b1 vss vss nfet_03v3 L=0.28u W=6u nf=2 ad=0.54p as=1.08p pd=6.36u ps=12.72u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
