@@ -136,5 +136,14 @@ N 580 590.0 560 590.0 {lab=vcv}
 C {devices/lab_pin.sym} 560 590.0 0 0 {name=l54 sig_type=std_logic lab=vcv}
 N 580 610.0 560 610.0 {lab=enb}
 C {devices/lab_pin.sym} 560 610.0 0 0 {name=l55 sig_type=std_logic lab=enb}
-N 820 510.0 840 510.0 {lab=ckv}
-C {devices/lab_pin.sym} 840 510.0 0 1 {name=l56 sig_type=std_logic lab=ckv}
+N 820 510.0 840 510.0 {lab=ckf}
+C {devices/lab_pin.sym} 840 510.0 0 1 {name=l56 sig_type=std_logic lab=ckf}
+C {div2.sym} 1200 560 0 0 {name=XDIV}
+N 1080 540.0 1060 540.0 {lab=vdd}
+C {devices/lab_pin.sym} 1060 540.0 0 0 {name=l57 sig_type=std_logic lab=vdd}
+N 1080 560.0 1060 560.0 {lab=vss}
+C {devices/lab_pin.sym} 1060 560.0 0 0 {name=l58 sig_type=std_logic lab=vss}
+N 1080 580.0 1060 580.0 {lab=ckf}
+C {devices/lab_pin.sym} 1060 580.0 0 0 {name=l59 sig_type=std_logic lab=ckf}
+N 1320 540.0 1340 540.0 {lab=ckv}
+C {devices/lab_pin.sym} 1340 540.0 0 1 {name=l60 sig_type=std_logic lab=ckv}

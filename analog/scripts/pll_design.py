@@ -197,6 +197,25 @@ d += [p("MRSTA", "vcp", "en", "vdd", w=2.0), p("MRSTB", "vcv", "en", "vdd", w=2.
 subckt("lf", ["vdd", "vss", "en", "vclg", "vcp", "vcv"], d)
 
 # ---------------------------------------------------------------------------
+# Divide-by-2 between the D2S and the CKV output: a TSPC (true single-phase
+# clock) flip-flop with its inverted output fed back to D.  The digital
+# prescaler then only sees f_vco/2 at ~50 % duty.
+#   stage 1 (p-latch, transparent while ck=0): x = ~qb
+#   stage 2 (precharged high while ck=0, evaluates on ck=1): y = ~x
+#   stage 3 (n-latch, transparent while ck=1): qb = ~y   -> qb toggles every rising edge
+# ---------------------------------------------------------------------------
+DIV2 = dict(wp=3.0, wn=2.0, wb1p=2.0, wb1n=1.0, wb2p=6.0, wb2n=3.0)
+d = [p("MP1", "a", "qb", "vdd", w=DIV2["wp"]), p("MP2", "x", "ck", "a", w=DIV2["wp"]),
+     n("MN1", "x", "qb", "vss", w=DIV2["wn"]),
+     p("MP3", "y", "ck", "vdd", w=DIV2["wp"]), n("MN2", "y", "x", "b", w=DIV2["wn"]),
+     n("MN3", "b", "ck", "vss", w=DIV2["wn"]),
+     p("MP4", "qb", "y", "vdd", w=DIV2["wp"]), n("MN4", "qb", "ck", "c", w=DIV2["wn"]),
+     n("MN5", "c", "y", "vss", w=DIV2["wn"])]
+d += inv("XB1", "qb", "o1", DIV2["wb1p"], DIV2["wb1n"])
+d += inv("XB2", "o1", "out", DIV2["wb2p"], DIV2["wb2n"])
+subckt("div2", ["vdd", "vss", "ck", "out"], d)
+
+# ---------------------------------------------------------------------------
 # Top: pll_analog
 # ---------------------------------------------------------------------------
 d = inv("XEN1", "pll_en", "enb", 2.0, 1.0) + inv("XEN2", "enb", "en", 2.0, 1.0)
@@ -209,7 +228,8 @@ subckt("pll_analog",
            ("XCP", "cp", dict(vdd="vdd", vss="vss", up="up", dn="dn", vbncp="vbncp", vbpcp="vbpcp", cpoff="cp_offset", vcp="vcp")),
            ("XLF", "lf", dict(vdd="vdd", vss="vss", en="en", vclg="vclg", vcp="vcp", vcv="vcv")),
            ("XVCO", "vco", dict(vdd="vdd", vss="vss", vc="vcv", b0="band0", b1="band1", enb="enb", p0="p0", n0="n0", vbn="vbn")),
-           ("XD2S", "d2s", dict(vdd="vdd", vss="vss", inp="p0", inn="n0", vc="vcv", enb="enb", out="ckv")),
+           ("XD2S", "d2s", dict(vdd="vdd", vss="vss", inp="p0", inn="n0", vc="vcv", enb="enb", out="ckf")),
+           ("XDIV", "div2", dict(vdd="vdd", vss="vss", ck="ckf", out="ckv")),
        ])
 
-ORDER = ["vco_dcell", "vco_bias", "vco", "d2s", "cp_bias", "cp", "lf", "pll_analog"]
+ORDER = ["vco_dcell", "vco_bias", "vco", "d2s", "div2", "cp_bias", "cp", "lf", "pll_analog"]
