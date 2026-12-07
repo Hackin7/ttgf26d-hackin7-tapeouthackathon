@@ -9,15 +9,75 @@ You can also include images in this folder and reference them in the markdown. E
 
 ## How it works
 
-This is a fractional-N phase-locked loop that synthesizes about 300 MHz to 1.25 GHz (typical silicon, post-layout
-simulation) from the Tiny Tapeout clock `clk`, which serves as the PLL reference. The VCO output is divided by 2 inside the analog macro (`ckv` = f_vco / 2).
-Up to four clock outputs are derived from `ckv`, each with its own divider and phase offset.
+This project is a **fractional-N phase-locked loop (PLL)**, a **frequency synthesizer**. It takes the Tiny Tapeout
+clock `clk` (typically 25 MHz) as its **reference clock** and generates a much faster clock, about 300 MHz to
+1.25 GHz on typical silicon, set in steps of 763 Hz. Up to four output clocks are divided down from it, each with
+its own frequency and a programmable **phase offset**. A host configures everything over **I2C**, or for simple use
+through the input pins.
+
+Terms in **bold** are standard names that you can look up in a textbook or online; most of them also appear in the
+[Glossary](#glossary) at the end.
+
+### What a PLL does
+
+A chip cannot get a 1 GHz clock from outside easily, but an on-chip oscillator can run that fast. The catch is that
+an oscillator on its own is not accurate: its frequency drifts with temperature, supply voltage and manufacturing
+variation. A PLL fixes this with **negative feedback**, much like cruise control in a car:
+
+```
+            ┌─────┐  up/dn   ┌──────────┐  current  ┌─────────────┐  Vc   ┌─────┐
+ f_ref ───► │ PFD │ ───────► │  charge  │ ────────► │ loop filter │ ────► │ VCO │ ───┬──► f_vco (output)
+            └─────┘          │   pump   │           └─────────────┘       └─────┘    │
+               ▲             └──────────┘                                            │
+               │                          ┌───────────────┐                          │
+               └───────── f_vco / N ◄──── │ divider  ÷ N  │ ◄────────────────────────┘
+                                          └───────────────┘
+```
+
+1. The **voltage-controlled oscillator (VCO)** makes the fast clock. Its frequency depends on a control voltage Vc.
+2. The **feedback divider** divides the VCO clock by N, so that it can be compared with the slow reference.
+3. The **phase-frequency detector (PFD)** compares the rising edges of the reference and the divided clock. If the
+   divided clock is late (the VCO is too slow), it outputs an `up` pulse; if it is early, a `dn` (down) pulse. The
+   pulse width equals the timing difference.
+4. The **charge pump (CP)** turns each pulse into a small packet of charge, pushed into or pulled out of the loop
+   filter.
+5. The **loop filter**, made of resistors and capacitors, integrates and smooths these charge packets into the steady
+   control voltage Vc.
+
+The loop settles when both edges arrive at the PFD at the same time. The PLL is then **locked**:
+f_vco = N * f_ref, with the accuracy of the reference clock. How quickly the loop corrects errors is the
+**loop bandwidth**. How calmly it settles, without overshoot or ringing, is set by the **phase margin**.
+
+**Integer-N versus fractional-N.** With a plain divider, N is a whole number, so the output can only move in steps of
+f_ref (25 MHz here). A **fractional-N** PLL switches the divider between neighbouring integers, for example 15 and
+16, so that N is fractional on average. The sequence of N values comes from a **sigma-delta modulator (SDM)**, here a
+third-order **MASH-1-1-1**. The SDM pushes the error caused by the switching (**quantization noise**) to high
+frequencies (**noise shaping**), where the loop filter removes most of it. This chip has a 16-bit fractional word,
+so N can be set in steps of 1/65536.
+
+In this chip the VCO output is first divided by 2 inside the analog block (the result is called `ckv`), and the
+feedback divider counts `ckv`. That gives:
 
 ```
 f_vco = 2 * f_ref * (N_INT + N_FRAC / 2^16)        f_CHn = f_ckv / 2^K = f_vco / 2^(K+1)
 ```
 
-The tile holds three blocks:
+Example: f_ref = 25 MHz, N_INT = 16 and N_FRAC = 0 give f_vco = 800 MHz. Output channel CH0 with K = 4 then runs
+at 800 MHz / 32 = 25 MHz.
+
+### How the chip is organized
+
+The tile holds three blocks. Two of them are **hard macros**: blocks that are laid out separately, checked on their
+own, and then placed into the tile as fixed pieces of layout.
+
+* **`hackin7_pll_analog`** is a **full-custom** analog block: every transistor was sized and placed individually.
+  It holds the VCO, the divide-by-2, the charge pump and the loop filter.
+* **`hackin7_pll_dig`** is the fast digital part, built from **standard cells** (pre-designed logic gates and
+  flip-flops). It is hardened on its own with the faster 3.3 V `gf180mcu_as_sc_mcu7t3v3` cells, so that its timing
+  can be met at 714 MHz. It holds the feedback divider, the SDM, the PFD and the four output channels.
+* The **TT top** is ordinary synthesized logic running from `clk` (up to 50 MHz) with the default
+  `gf180mcu_fd_sc_mcu7t5v0` cells. It holds the I2C interface, the registers, a frequency counter, lock detection
+  and automatic recovery.
 
 ```
  clk (f_ref) ─┬──────────────────────────────────────────────────────────────────┐ ref_clk
@@ -35,37 +95,54 @@ The tile holds three blocks:
                                          └─► ckv/2 timebase + 4 clock channels ─► CH0..CH3, ck_mon
 ```
 
+Signals that cross between blocks running from different clocks (**clock domains**) pass through
+**synchronizers**, so that they are sampled safely. This is called **clock-domain crossing (CDC)**.
+
 ### Fast digital (hackin7_pll_dig hard macro)
 
-* **Dual-modulus prescaler /2 /3**, clocked by `ckv` (timed at 714 MHz in the typical corner). It uses three flip-flops with at most one
-  gate between them and starts itself from any state.
-* **Pulse-swallow counter**, clocked by the prescaler output PRE (up to 357 MHz). Each frame divides by
-  N_k = 2P + S ckv cycles: P prescaler cycles, one of which is a /3 cycle when S = 1.
+At 714 MHz a clock period is only 1.4 ns, about the delay of a handful of gates, so this block is designed so
+that very little logic sits between flip-flops at the full rate.
+
+* **Dual-modulus prescaler /2 /3**, clocked by `ckv` (timed at 714 MHz in the typical corner). It is a tiny divider
+  that divides by 2 or by 3, chosen by a mode-control signal MC. It uses three flip-flops with at most one gate
+  between them and starts itself from any state.
+* **Pulse-swallow counter**, clocked by the prescaler output PRE (up to 357 MHz). It runs at half speed and decides
+  how many /2 and /3 cycles make up one feedback period. Each frame divides by N_k = 2P + S ckv cycles: P prescaler
+  cycles, one of which is a /3 cycle when S = 1. Together the two blocks form a **programmable divider** for any
+  N_k from 4 to 511.
 * **Sigma-delta modulator**: a pipelined 16-bit MASH-1-1-1 with selectable order (0 = integer-N, 1, 2 or 3) and an
-  optional LSB dither (input N_FRAC | 1). The frame clock updates it once per feedback period, and
-  N_k = N_INT + y_k with y_k in 0..1 (order 1), -1..+2 (order 2) or -3..+4 (order 3). The configuration is
-  loaded atomically: the TT top flips `cfg_toggle`, which is synchronized into the frame-clock domain before
-  N_INT, N_FRAC, the order and the dither are copied.
-* **Feedback retiming**: a `ckv` flip-flop re-samples the frame flag, so the FB edge at the PFD is aligned to a `ckv`
-  edge and the frames are exactly N_k ckv cycles long.
-* **PFD**: a tri-state phase-frequency detector made of two set/reset flip-flops with D = 1 and a NAND reset path
-  with a short delay against the dead zone. `up` and `dn` are taken directly from the flip-flop outputs, with no
-  gate in between. FORCE_UP and FORCE_DN act on the asynchronous set/clear pins of these flip-flops.
+  optional LSB **dither** (input N_FRAC | 1), which breaks up repeating patterns that would otherwise show up as
+  **spurs** (unwanted tones next to the output frequency). The frame clock updates it once per feedback period,
+  and N_k = N_INT + y_k with y_k in 0..1 (order 1), -1..+2 (order 2) or -3..+4 (order 3). Higher orders shape the
+  noise more steeply but use a wider range of N values. The configuration is loaded atomically: the TT top flips
+  `cfg_toggle`, which is synchronized into the frame-clock domain before N_INT, N_FRAC, the order and the dither
+  are copied.
+* **Feedback retiming**: a `ckv` flip-flop re-samples the frame flag, so the feedback edge at the PFD is aligned to
+  a `ckv` edge and the frames are exactly N_k ckv cycles long. This removes the varying delay of the counter logic
+  from the feedback path.
+* **PFD**: a **tri-state phase-frequency detector** made of two set/reset flip-flops with D = 1 and a NAND reset
+  path. The reset path has a short built-in delay so that both outputs always produce a short pulse; this avoids
+  the **dead zone**, where tiny phase errors would produce no correction at all. `up` and `dn` are taken directly
+  from the flip-flop outputs, with no gate in between. FORCE_UP and FORCE_DN act on the asynchronous set/clear pins
+  of these flip-flops.
 * **Clock channels** (CH0..CH3, see below): a shared ckv/2 timebase and, per channel, a phase compare plus a short
   `ckv` output pipeline with one negative-edge flip-flop for the half-cycle step.
-* **Monitors**: `ck_mon` = f_ckv / 512 = f_vco / 1024 and `fb_mon` = FB / 2. Both run only while MON_EN = 1.
-* **Reset**: asserted asynchronously and released synchronously in each clock domain. The dividers start as soon
-  as the VCO runs.
+* **Monitors**: `ck_mon` = f_ckv / 512 = f_vco / 1024 and `fb_mon` = FB / 2. These are slow copies of internal
+  clocks for the frequency counter and for viewing on an oscilloscope. Both run only while MON_EN = 1.
+* **Reset**: asserted asynchronously and released synchronously in each clock domain (**reset synchronizer**). The
+  dividers start as soon as the VCO runs.
 
 ### Clock channels
 
-Each channel has EN, K (3 bits), PHASE (7 bits) and HALF:
+The four output channels divide `ckv` down to a usable frequency and can be shifted in time against each other,
+for example to generate **quadrature clocks** (four copies 90 degrees apart). Each channel has EN, K (3 bits),
+PHASE (7 bits) and HALF:
 
-* **Frequency**: f_CHn = f_ckv / 2^K with 50 % duty. K = 0 gives `ckv` itself (f_vco / 2), and K = 7 gives
-  f_vco / 256.
+* **Frequency**: f_CHn = f_ckv / 2^K with 50 % **duty cycle**. K = 0 gives `ckv` itself (f_vco / 2), and K = 7
+  gives f_vco / 256.
 * **Phase**: every output edge is retimed to a `ckv` edge. PHASE delays the channel by PHASE mod 2^K ckv cycles,
   so only the low K bits are used. HALF adds half a ckv cycle (1 / f_vco) through a negative-edge flip-flop.
-  For K = 0, HALF inverts `ckv`.
+  For K = 0, HALF inverts `ckv`. The finest phase step is therefore 1 / f_vco, about 1.25 ns at 800 MHz.
 * **SYNC** (write CLKCTRL bit 0 = 1) restarts every channel at the same `ckv` edge. Measured from a common
   reference edge, the rising edges of channel n are then at
 
@@ -79,9 +156,11 @@ Each channel has EN, K (3 bits), PHASE (7 bits) and HALF:
   the next SYNC, and a SYNC can shorten one pulse of a running channel while it jumps to the new phase. Write
   CHn_CFG and CHn_PHASE first, then SYNC.
 * When no channel is enabled and MON_EN = 0, the ckv/2 timebase stops as well. Only the feedback divider then
-  switches in the `ckv` domain.
+  switches in the `ckv` domain. Logic that does not switch draws no current spikes, so it adds no noise.
 
 ### Slow digital (TT top, clk domain)
+
+This part handles everything that does not need to be fast: configuration, measurement and housekeeping.
 
 * **Pin mode** (the default after reset): the PLL is enabled in integer-N mode with N_INT = ui[5:0],
   Icp code = {uio[3:2], 1}, and only CH0 running with K = uio[6:4] and no HALF. MON_EN = 1 and MULTI_OUT = 0.
@@ -89,12 +168,14 @@ Each channel has EN, K (3 bits), PHASE (7 bits) and HALF:
   clk cycles, and a change is applied with a `cfg_toggle`.
 * **I2C mode** (CTRL.I2C_MODE = 1): the configuration comes from the registers, which drive the macros directly.
   N_INT, N_FRAC, the SDM order and the dither reach the modulator only on a commit, which is a write to CTRL (0x00)
-  or FRAC1 (0x03). A host can therefore write 0x01..0x03 in one burst. Commits are paced to one every 256 clk
-  cycles, so the frame-clock domain cannot miss a `cfg_toggle`. All other fields act immediately.
-* **Frequency counter**: `ck_mon` is synchronized (2 flip-flops plus an edge detect) and counted over a gate window
-  of 2^G clk cycles, scaled so that FCNT = 256 * f_ckv / f_clk = 128 * f_vco / f_clk regardless of G. This is
-  256 * (N_INT + N_FRAC/2^16) when locked, as an 8.8 fixed-point number. One `ck_mon` edge is worth 2^(17-G) FCNT
-  units, and the useful range is G = 9..17.
+  or FRAC1 (0x03). A host can therefore write 0x01..0x03 in one burst, and the PLL never sees a half-written value.
+  Commits are paced to one every 256 clk cycles, so the frame-clock domain cannot miss a `cfg_toggle`. All other
+  fields act immediately.
+* **Frequency counter**: it counts edges of `ck_mon` during a **gate window** of known length to measure the VCO
+  frequency on chip. `ck_mon` is synchronized (2 flip-flops plus an edge detect) and counted over a window of 2^G
+  clk cycles, scaled so that FCNT = 256 * f_ckv / f_clk = 128 * f_vco / f_clk regardless of G. This is
+  256 * (N_INT + N_FRAC/2^16) when locked, as an 8.8 **fixed-point** number. One `ck_mon` edge is worth 2^(17-G)
+  FCNT units, and the useful range is G = 9..17. A longer window is more precise but slower.
   * A window during which the configuration changed (commit or pin change), or GATE or CONFIG2 was written, is
     discarded.
   * FCNT is not updated while an I2C read is in progress, so a 2-byte read of 0x08/0x09 is always consistent. The
@@ -103,20 +184,21 @@ Each channel has EN, K (3 bits), PHASE (7 bits) and HALF:
 * **Lock detect**: LOCK = 1 after two consecutive windows with |FCNT - 256 * N| <= 4 * TOL, where N_FRAC is
   truncated to 8 bits for the comparison. The first window outside the tolerance clears LOCK, and every
   configuration change restarts the detector.
-* **AUTOBAND**: if there is no lock after 4 windows in the current VCO band, the search moves to the next band in
-  the order 1, 2, 0, 3, 1, ... and stops when lock is achieved.
+* **AUTOBAND**: the VCO has four overlapping frequency **bands** (see [Analog design](#analog-design)). If there is
+  no lock after 4 windows in the current band, the search moves to the next band in the order 1, 2, 0, 3, 1, ...
+  and stops when lock is achieved.
 * **AUTO_RECOVER**: if the PLL is not locked and FCNT exceeds 1.25 * expected (integer resolution) for 2
   consecutive windows, the PLL is disabled for one full window and then re-enabled. Disabling the PLL also resets
   the dividers. This catches a VCO that runs faster than the dividers can follow.
-* **FORCE_UP / FORCE_DN** (CONFIG2, I2C mode) run the loop open: up = 1 or dn = 1 continuously, or with both bits
-  set up = dn = 0 so that Vc holds. Lock detect, AUTOBAND and AUTO_RECOVER are off while forcing, and the VCO_BAND
-  field selects the band. Use this only to measure the VCO tuning range with FCNT. FORCE_UP drives Vc to its
-  clamp, the highest frequency of the band: about 1.25 GHz in band 0 for typical silicon, but up to about 2 GHz on
-  fast silicon at low temperature. Above f_vco = 1.43 GHz (ckv = 714 MHz, the timing limit of the dividers) the
-  prescaler can miscount, and FCNT then reads low or garbage. Nothing in the loop pulls the VCO back down while a
-  force bit is set. To recover, clear FORCE_UP and set FORCE_DN (Vc ramps back to VDD), or toggle PLL_EN: PLL_EN =
-  0 pulls both loop-filter nodes to VDD, which stops the VCO, and resets the dividers. The same applies to any
-  "unlimited" register setting that asks for more than the hardware can do.
+* **FORCE_UP / FORCE_DN** (CONFIG2, I2C mode) run the loop **open**, that is with the feedback ignored: up = 1 or
+  dn = 1 continuously, or with both bits set up = dn = 0 so that Vc holds. Lock detect, AUTOBAND and AUTO_RECOVER
+  are off while forcing, and the VCO_BAND field selects the band. Use this to measure the VCO **tuning range** with
+  FCNT. FORCE_UP drives Vc to its clamp, the highest frequency of the band: about 1.25 GHz in band 0 for typical
+  silicon, but up to about 2 GHz on fast silicon at low temperature. Above f_vco = 1.43 GHz (ckv = 714 MHz, the
+  timing limit of the dividers) the prescaler can miscount, and FCNT then reads low or garbage. Nothing in the loop
+  pulls the VCO back down while a force bit is set. To recover, clear FORCE_UP and set FORCE_DN (Vc ramps back to
+  VDD), or toggle PLL_EN: PLL_EN = 0 pulls both loop-filter nodes to VDD, which stops the VCO, and resets the
+  dividers. The same applies to any "unlimited" register setting that asks for more than the hardware can do.
 
 ### Frequency plan and limits
 
@@ -129,15 +211,25 @@ Each channel has EN, K (3 bits), PHASE (7 bits) and HALF:
 | clock channels | f_vco / 2^(K+1), K = 0..7, phase step 1 / f_vco (PHASE in 2/f_vco steps plus HALF) |
 | FCNT | 16 bit, 8.8 fixed point, N <= 255.99 |
 
-The registers apply no range clamps: every field goes to the hardware as written.
+The registers apply no range clamps: every field goes to the hardware as written. This is deliberate, so that the
+chip can be pushed beyond its specified range for experiments.
 
 ### Charge-pump current and jitter
 
-The loop filter is fixed, so ICP sets the loop bandwidth. A wider loop suppresses more VCO phase noise but passes
-more of the sigma-delta quantization noise. The table comes from a linear model (`analog/sim/loop_jitter.py`) with
-the post-layout VCO gain (Kv about 0.9 GHz/V), an assumed VCO phase noise of -100 dBc/Hz at 1 MHz offset,
-f_ref = 25 MHz, f_vco / f_ref = 32, MASH-1-1-1, jitter referred to a 1 GHz carrier and integrated from 1 kHz to
-f_ref / 2:
+**Jitter** is the random wobble of the clock edges around their ideal positions, given here as an rms value in
+picoseconds. Looked at in the frequency domain, the same thing is called **phase noise**, given in dBc/Hz at an
+offset from the carrier frequency. Two noise sources compete in a fractional-N PLL:
+
+* The **VCO's own phase noise**. The loop corrects it, but only for slow wander that lies inside the loop
+  bandwidth. A wider loop corrects more of it.
+* The SDM **quantization noise**. The loop filter removes it, but only above the loop bandwidth. A narrower loop
+  removes more of it.
+
+The best loop bandwidth balances the two. The loop filter is fixed, so the charge-pump current (ICP) sets the loop
+bandwidth: more current gives a wider, faster loop. The table comes from a linear **small-signal model** of the loop
+(`analog/sim/loop_jitter.py`) with the post-layout **VCO gain** (Kv about 0.9 GHz/V), an assumed VCO phase noise of
+-100 dBc/Hz at 1 MHz offset, f_ref = 25 MHz, f_vco / f_ref = 32, MASH-1-1-1, jitter referred to a 1 GHz carrier
+and integrated from 1 kHz to f_ref / 2:
 
 | ICP (Icp) | loop bandwidth | phase margin | VCO jitter | MASH-3 jitter | total, fractional |
 |---|---|---|---|---|---|
@@ -148,17 +240,22 @@ f_ref / 2:
   noise further if their spurs are acceptable.
 * **Integer-N (SDM_ORDER = 0): use ICP = 3** (the reset value). There is no quantization noise, so the wider loop
   gives the lowest jitter, about 3.4 ps rms.
+* A phase margin of 45 to 60 degrees is the usual target. Lower values make the loop overshoot and ring after a
+  frequency change.
 * CP_OFFSET adds a constant sink current, which moves the PFD away from its dead zone in fractional mode at the
-  cost of slightly higher reference spurs.
+  cost of slightly higher **reference spurs**.
 * Keep the chip outputs slow and few (see below). Fast edges on the pads couple into the VCO supply.
 
 ### Output pins and noise
 
-The TT output pads and the output mux are slow, and fast edges on them inject supply noise that couples into the
-VCO and the charge pump. **Keep every clock that leaves the chip at or below about 50 MHz.** For example, use
-K >= 3 on CH0..CH3 for f_vco up to 800 MHz, and K >= 4 above that. Higher channel frequencies (K = 0..2) are meant
-for on-chip use and characterization only. Enable only the outputs you need. MULTI_OUT = 0 together with MON_EN = 0
-leaves uo[2..4] static, and disabled channels are completely static.
+Every time an output pin switches, it draws a burst of current from the supply. This disturbs the supply voltage,
+and the VCO turns supply disturbance into jitter (**supply noise coupling**). The Tiny Tapeout output pads and the
+output multiplexer are also slow and cannot pass very fast clocks cleanly.
+
+**Keep every clock that leaves the chip at or below about 50 MHz.** For example, use K >= 3 on CH0..CH3 for f_vco
+up to 800 MHz, and K >= 4 above that. Higher channel frequencies (K = 0..2) are meant for on-chip use and
+characterization only. Enable only the outputs you need. MULTI_OUT = 0 together with MON_EN = 0 leaves uo[2..4]
+static, and disabled channels are completely static.
 
 ### Pin map
 
@@ -181,12 +278,14 @@ leaves uo[2..4] static, and disabled channels are completely static.
 | uo[6] | FCNT_VALID |
 | uo[7] | FCNT_TICK (toggles at the end of every gate window) |
 
-FB_MON, CK_MON and REF_MON are static while MON_EN = 0.
+FB_MON, CK_MON and REF_MON are static while MON_EN = 0. Comparing FB_MON with REF_MON on a two-channel oscilloscope
+shows the loop locking: when locked, both run at f_ref / 2 with a fixed phase relationship.
 
 ### Register map (I2C address 0x30 to 0x33)
 
-The register pointer is 5 bits wide and auto-increments on every byte written or read, wrapping from 0x1F to
-0x00. Reserved addresses (0x04, 0x0A, 0x0B, 0x0E, 0x19-0x1F) read 0.
+The chip is an **I2C target** (slave) device. A host writes a register address, then one or more data bytes; reads
+work the same way after a repeated start. The register pointer is 5 bits wide and auto-increments on every byte
+written or read, wrapping from 0x1F to 0x00. Reserved addresses (0x04, 0x0A, 0x0B, 0x0E, 0x19-0x1F) read 0.
 
 | addr | name | access | reset | description |
 |---|---|---|---|---|
@@ -211,38 +310,66 @@ MON_EN = 1 and MULTI_OUT = 0.
 
 ## Analog design
 
-`hackin7_pll_analog` is a full-custom 124.32 x 138.32 um macro built from 3.3 V devices on Metal1 to Metal3. A single
-Python description (`analog/scripts/pll_design.py`) generates the xschem schematics (`analog/xschem`), the SPICE
-netlists (`analog/spice`) and the layout (`analog/layout/pnr.py`, a row-based device generator, placer and router).
-The layout passes the KLayout GF180MCU DRC deck and Netgen LVS, and is extracted with Magic for the post-layout
-simulations.
+`hackin7_pll_analog` is a **full-custom** 124.32 x 138.32 um macro built from 3.3 V transistors on metal layers
+Metal1 to Metal3. "Full custom" means the circuit was designed transistor by transistor, instead of being
+assembled from a standard-cell library by software.
+
+The usual analog design flow, and the files for each step:
+
+1. **Schematic**: the circuit diagram, in `analog/xschem` (open with [xschem](https://xschem.sourceforge.io)). A
+   single Python description, `analog/scripts/pll_design.py`, generates the schematics and the **SPICE netlists**
+   (`analog/spice`), so the two always match.
+2. **Simulation**: ngspice runs the netlists with the foundry's **transistor models** from the GF180MCU **PDK**
+   (process design kit).
+3. **Layout**: the physical drawing of every transistor and wire on each mask layer. Here it is generated by
+   `analog/layout/pnr.py`, a row-based device generator, placer and router.
+4. **Verification**: **DRC** (design rule check, with the KLayout GF180MCU rule deck) checks that the drawing can
+   be manufactured. **LVS** (layout versus schematic, with Netgen) checks that the drawing is the same circuit as the
+   schematic.
+5. **Parasitic extraction (PEX)** with Magic adds the capacitance of the real wires to the netlist. Simulating that
+   netlist is called **post-layout simulation**, and it shows how the finished circuit will really behave.
 
 ![hackin7_pll_analog layout](images/pll_analog.png)
 
-* **VCO**: a 4-stage differential ring of Maneatis symmetric-load cells. Each load is a diode PMOS in parallel with
-  a PMOS biased by Vc. A replica bias sets the NMOS tail current so that the swing runs from VDD down to Vc. The
-  control is referenced to VDD (the VCO is tuned by Vsg = VDD - Vc), and the loop filter is also referenced to VDD,
-  so supply noise appears as common mode. Two band bits switch MOS capacitors (about 24 fF and 48 fF) onto every
-  ring node. Band 0 is the fastest band (no capacitor switched in) and band 3 the slowest.
-* **Differential to single-ended**: a PMOS differential pair with a Vc-gated tail and an NMOS mirror load, followed
-  by two inverters. The differential sensing keeps the duty cycle near 50 %.
-* **Divide-by-2**: a TSPC flip-flop toggling on every VCO edge. `ckv` = f_vco / 2 goes to the digital macro, so the
-  standard cells never see the full VCO frequency.
-* **Charge pump**: a current-steering pump with a 2.5 uA unit current from a poly-resistor reference, Icp =
-  2.5 uA * (ICP + 1). A unity-gain buffer holds the idle current-source drains at Vc, which removes charge sharing
-  when a switch turns on. CP_OFFSET adds a constant sink current that keeps the PFD out of its dead zone in
-  fractional mode. UP sinks current, which lowers Vc and raises the frequency.
-* **Loop filter**: third order, passive, referenced to VDD. R1 = 40 kOhm in series with C1 = 22 pF, C2 = 2.2 pF in
-  parallel, then R3 = 20 kOhm and C3 = 0.2 pF. The capacitors are PMOS devices in inversion and the resistors are
-  ppolyf_u_1k segments. The values minimize the total integrated jitter including the MASH-1-1-1 quantization noise
+The blocks inside the macro:
+
+* **VCO**: a **ring oscillator**, a loop of delay stages that keeps toggling because the loop inverts the signal
+  once. The frequency is set by how fast each stage switches. Here it is a 4-stage **differential** ring (every
+  signal is a pair of opposite wires, which rejects common noise) of **Maneatis symmetric-load** cells. Each load is
+  a diode-connected PMOS in parallel with a PMOS biased by Vc. A **replica bias** circuit sets the NMOS tail
+  current so that the swing runs from VDD down to Vc. The control is referenced to VDD (the VCO is tuned by
+  Vsg = VDD - Vc), and the loop filter is also referenced to VDD, so supply noise appears as common mode, which
+  the differential stages reject. Two band bits switch **MOS capacitors** (about 24 fF and 48 fF) onto every ring
+  node. More capacitance slows the ring, which gives four overlapping **bands**: band 0 is the fastest (no
+  capacitor switched in) and band 3 the slowest. Bands keep the VCO gain small, which lowers noise, while still
+  covering a wide range.
+* **Differential to single-ended converter**: turns the small differential ring signal into a full-swing logic
+  clock. It is a PMOS differential pair with a Vc-gated tail and an NMOS current-mirror load, followed by two
+  inverters. The differential sensing keeps the duty cycle near 50 %.
+* **Divide-by-2**: a **TSPC** (true single-phase clock) flip-flop, a fast dynamic flip-flop design, toggling on every
+  VCO edge. `ckv` = f_vco / 2 goes to the digital macro, so the standard cells never see the full VCO frequency.
+* **Charge pump**: a **current-steering** pump with a 2.5 uA unit current derived from a poly-resistor reference,
+  Icp = 2.5 uA * (ICP + 1). A unity-gain buffer holds the idle current-source drains at Vc, which removes **charge
+  sharing** (a small error kick each time a switch turns on). CP_OFFSET adds a constant sink current that keeps the
+  PFD out of its dead zone in fractional mode. UP sinks current, which lowers Vc and raises the frequency.
+* **Loop filter**: a **third-order passive** filter referenced to VDD. R1 = 40 kOhm in series with C1 = 22 pF holds
+  Vc and makes the loop stable (R1 adds a **zero**, which provides the phase margin). C2 = 2.2 pF in parallel, then
+  R3 = 20 kOhm and C3 = 0.2 pF, smooth the charge-pump pulses (extra **poles** that lower the reference spurs). The
+  capacitors are PMOS transistors in inversion (MOS capacitors) and the resistors are `ppolyf_u_1k` polysilicon
+  segments. The values minimize the total integrated jitter including the MASH-1-1-1 quantization noise
   (`analog/sim/loop_opt.py`) at Icp = 2.5 uA.
 * **Vc clamp**: an NMOS follower stops Vc from going lower than about 0.86 V, which caps the VCO frequency in each
-  band (about 1.25 GHz in band 0 for typical silicon).
+  band (about 1.25 GHz in band 0 for typical silicon). This keeps the VCO within what the dividers can count.
 * **Enable**: PLL_EN = 0 pulls both loop-filter nodes to VDD, which stops the VCO. After PLL_EN = 1 the loop always
   starts from the lowest frequency and ramps up.
-* **Decoupling**: every free slot in the device rows is filled with VDD-VSS MOS capacitors, about 6.6 pF in total.
+* **Decoupling**: every free slot in the device rows is filled with VDD-VSS MOS capacitors (**decaps**), about
+  6.6 pF in total. They act as a local charge reservoir that steadies the supply.
 
 ### Post-layout simulation
+
+Transistors vary from chip to chip and with temperature and supply voltage. Designers therefore simulate at
+**process corners**: **tt** (typical), **ss** (slow NMOS and PMOS) and **ff** (fast), combined with extreme
+temperatures and supply voltages. A design that works at all corners will very likely work on real silicon.
 
 The VCO was simulated on the extracted netlist (`analog/sim/tb_pex_vco.py`, `tb_pex_force.py`; results in
 `analog/sim/pex_*.txt`). The table gives f_vco in MHz, from the frequency at Vsg = 1.5 V up to the clamp-limited
@@ -255,7 +382,7 @@ maximum that FORCE_UP reaches:
 | ff, -40 C, 3.6 V | 887-1987 | 702-1651 | 576-1386 | 489-1188 |
 
 * Band 0 continues down to about 300 MHz at Vsg = 1.2 V (typical), and the bands overlap. That gives
-  300 MHz-1.25 GHz for typical silicon. The tuning gain is about 0.8-0.9 GHz/V in the middle of each band.
+  300 MHz-1.25 GHz for typical silicon. The **tuning gain** Kv is about 0.8-0.9 GHz/V in the middle of each band.
 * The 500 MHz-1 GHz design range is covered at the typical and fast corners. At the slow corner (ss, 125 C,
   3.0 V) the clamp limits the VCO to about 710 MHz.
 * The digital macro is timed for ckv = 714 MHz (f_vco = 1.43 GHz) in the typical corner, above the
@@ -265,9 +392,9 @@ maximum that FORCE_UP reaches:
   operating point at that Vsg. With Vc ramped from a low Vsg, as the loop does after PLL_EN, every band oscillates
   up to Vsg = 2.8 V (`analog/sim/pex_vco_ramp.txt`).
 
-A transistor-level closed-loop simulation (`analog/sim/tb_pll.py`: the analog schematic and a standard-cell PFD,
+A transistor-level **closed-loop simulation** (`analog/sim/tb_pll.py`: the analog schematic and a standard-cell PFD,
 with an ideal XSPICE divider) of the loop before the divide-by-2 was added locks 25 MHz to 800 MHz (divide by 32) in
-8.3 us at Icp = 10 uA, with a mean frequency error of -3.9 ppm and 8 mV of ripple on Vc:
+8.3 us at Icp = 10 uA, with a mean frequency error of -3.9 ppm and 8 mV of **ripple** on Vc:
 
 ![closed-loop lock transient](images/pll_lock.png)
 
@@ -275,23 +402,32 @@ with an ideal XSPICE divider) of the loop before the divide-by-2 was added locks
 
 ![tile layout](images/chip.png)
 
-The design uses a 1x2 tile. `hackin7_pll_analog` sits in the bottom-left corner, mirrored so that its pins face
-`hackin7_pll_dig` on its right. The `up`, `dn` and `ckv` pins of the two macros are level with each other, so these
-three nets cross the gap as short straight wires. The TT-side logic (I2C, registers, frequency counter and lock
-detect) fills the band above the macros. The top-level Metal4 power straps connect to the Metal3 power stripes of
-both macros.
+The picture shows the finished **GDS** (the layout file sent to the foundry) of the whole tile. The design uses a
+1x2 tile.
 
-The views are rebuilt as follows:
+* **Floorplan**: `hackin7_pll_analog` sits in the bottom-left corner, mirrored so that its pins face
+  `hackin7_pll_dig` on its right. The `up`, `dn` and `ckv` pins of the two macros are level with each other, so
+  these three sensitive nets cross the gap as short straight wires. The TT-side logic (I2C, registers, frequency
+  counter and lock detect) fills the band above the macros.
+* **Power distribution network (PDN)**: the top-level Metal4 power straps connect through vias to the Metal3 power
+  stripes of both macros.
 
-* `analog/layout/run_all.sh` generates, checks and extracts the analog macro and copies its GDS and LEF to
-  `macros/hackin7_pll_analog`.
-* `hard/pll_dig/harden.sh` hardens the fast digital macro with LibreLane (3.3 V `gf180mcu_as_sc_mcu7t3v3` cells,
-  ckv constrained at 1.40 ns) into `macros/hackin7_pll_dig`.
+The flow that builds the tile, which you can rerun:
+
+* `analog/layout/run_all.sh` generates, checks and extracts the analog macro and copies its GDS and **LEF**
+  (an abstract view with only the outline and pins, used by the placement tools) to `macros/hackin7_pll_analog`.
+* `hard/pll_dig/harden.sh` **hardens** the fast digital macro with [LibreLane](https://librelane.readthedocs.io),
+  an open-source RTL-to-GDS flow (**synthesis**, **placement**, **clock-tree synthesis**, **routing**), using the
+  3.3 V `gf180mcu_as_sc_mcu7t3v3` cells with ckv constrained at 1.40 ns. The result goes to `macros/hackin7_pll_dig`.
 * The tile is hardened with the standard Tiny Tapeout flow, with `src/config.json` placing the two macros.
 
-The tile routes with no DRC errors, passes Magic and KLayout DRC and LVS, and passes all 13 checks of the Tiny
-Tapeout precheck, including the full GF180MCU DRC and the antenna check. Timing is met at f_ref = 50 MHz in
-the typical and fast corners. The slow corner (ss, 125 C, 3.0 V) closes up to f_ref = 25 MHz.
+**Sign-off** checks before tapeout:
+
+* The tile routes with no DRC errors and passes Magic and KLayout DRC and LVS.
+* It passes all 13 checks of the Tiny Tapeout precheck, including the full GF180MCU DRC and the **antenna check**.
+  The antenna check catches long wires that could collect charge during manufacturing and damage transistor gates.
+* **Static timing analysis (STA)** confirms that every signal arrives in time. Timing is met at f_ref = 50 MHz in
+  the typical and fast corners. The slow corner (ss, 125 C, 3.0 V) closes up to f_ref = 25 MHz.
 
 ## How to test
 
@@ -305,12 +441,13 @@ the typical and fast corners. The slow corner (ss, 125 C, 3.0 V) closes up to f_
 
 ### I2C (register mode)
 
-The bus is standard I2C at 100 kHz, 400 kHz, or up to 1 MHz with clk >= 25 MHz. SDA is open drain, so uio[0] and
-uio[1] need pull-ups. With ui[7:6] = 00 the address is 0x30 (write byte 0x60, read byte 0x61).
+The bus is standard I2C at 100 kHz, 400 kHz, or up to 1 MHz with clk >= 25 MHz. SDA is **open drain** (the chip
+can only pull the line low), so uio[0] and uio[1] need pull-up resistors. With ui[7:6] = 00 the address is 0x30
+(write byte 0x60, read byte 0x61).
 
 Example: f_ref = 25 MHz and f_vco = 756.25 MHz, so N = 15.125, N_INT = 15 and N_FRAC = 0.125 * 2^16 = 0x2000.
 Use MASH-3 with Icp = 2.5 uA (the low-jitter setting for fractional-N), and four quadrature clocks at
-f_vco / 16 = 47.27 MHz:
+f_vco / 16 = 47.27 MHz. In the listing, S is a start condition, Sr a repeated start and P a stop:
 
 ```
 S 0x60 0x06 0x0C P                               GATE = 12 (164 us window at 25 MHz)
@@ -350,8 +487,10 @@ To go back to pin mode, write CTRL with I2C_MODE = 0, for example `S 0x60 0x00 0
 
 ### Simulation
 
-`cd test && make` runs the system tests: the TT top with the `hackin7_pll_dig` RTL and a real-number model of
-`hackin7_pll_analog`. They cover:
+The digital tests use [cocotb](https://www.cocotb.org) (Python testbenches) with the Icarus Verilog simulator.
+`cd test && make` runs the system tests: the TT top with the `hackin7_pll_dig` **RTL** (register-transfer-level
+Verilog source) and a **behavioral model** of `hackin7_pll_analog` that imitates the VCO with real numbers. They
+cover:
 
 * pin-mode integer-N and I2C registers, including the address pins
 * fractional N = 15.25 and the CH0 divider
@@ -365,10 +504,11 @@ To go back to pin mode, write CTRL with I2C_MODE = 0, for example `S 0x60 0x00 0
 * PHASE/HALF edge timing after SYNC, checked to the exact edge and repeatable
 * EN = 0 and all-off staying fully static
 
-`make DUMP_ALL=1` also dumps the macro internals to `tb.fst`. `make GATES=yes` runs the system tests on the routed
-tile netlist (copy `runs/wokwi/final/pnl/tt_um_hackin7_tapeouthackathon.pnl.v` to `test/gate_level_netlist.v`),
-with the `hackin7_pll_dig` RTL and the analog model standing in for the two macros. All 7 system tests pass on
-that netlist.
+`make DUMP_ALL=1` also dumps the macro internals to `tb.fst`. `make GATES=yes` runs the system tests as a
+**gate-level simulation**: on the routed tile netlist (copy
+`runs/wokwi/final/pnl/tt_um_hackin7_tapeouthackathon.pnl.v` to `test/gate_level_netlist.v`), with the
+`hackin7_pll_dig` RTL and the analog model standing in for the two macros. All 7 system tests pass on that
+netlist.
 
 The analog testbenches in `analog/sim` run ngspice with the GF180MCU models:
 
@@ -386,3 +526,41 @@ The analog testbenches in `analog/sim` run ngspice with the GF180MCU models:
   the DIP switches are needed.
 * An oscilloscope or frequency counter on CH0..CH3, CK_MON and FB_MON. Keep the observed outputs at or below
   ~50 MHz (see "Output pins and noise").
+
+## Glossary
+
+| term | meaning |
+|---|---|
+| PLL (phase-locked loop) | A feedback loop that locks an oscillator to a reference clock, so that the oscillator's frequency is an exact multiple of the reference |
+| Reference clock (f_ref) | The slow, accurate input clock the PLL locks to; here `clk` |
+| VCO (voltage-controlled oscillator) | An oscillator whose frequency is set by a control voltage (Vc) |
+| VCO gain (Kv) | How much the VCO frequency changes per volt of control voltage, in Hz/V |
+| Feedback divider, prescaler, pulse-swallow counter | Counters that divide the VCO clock down to the reference frequency; a dual-modulus prescaler divides by 2 or 3 at full speed |
+| PFD (phase-frequency detector) | Compares the edges of two clocks and outputs up/down pulses as wide as their timing difference |
+| Dead zone | A range of tiny phase errors that a PFD fails to correct; avoided with a short minimum pulse |
+| Charge pump (CP) | Converts PFD pulses into current pulses into the loop filter |
+| Loop filter | The resistor-capacitor network that turns charge-pump pulses into a smooth control voltage and sets loop stability |
+| Loop bandwidth | How fast the loop corrects errors; noise slower than this is suppressed, faster noise is not |
+| Phase margin | A measure of loop stability; 45 to 60 degrees settles cleanly, lower values overshoot and ring |
+| Lock | The state where the divided VCO clock matches the reference in frequency and phase |
+| Integer-N / fractional-N | Whether the divide ratio N can only be a whole number, or can also have a fractional part |
+| Sigma-delta modulator (SDM), MASH | The circuit that picks the sequence of integer divide values whose average is the fractional N; MASH-1-1-1 is a common third-order structure |
+| Quantization noise, noise shaping | The error from using whole-number divide values, and the SDM's trick of moving that error to high frequencies |
+| Dither | A small random input added to break up repeating patterns that cause spurs |
+| Spur | An unwanted tone near the output frequency, for example at the reference frequency (reference spur) |
+| Jitter, phase noise | Random timing wobble of clock edges (in ps rms), and the same thing described in the frequency domain (in dBc/Hz) |
+| Ring oscillator, Maneatis cell, replica bias | A VCO made of a loop of delay stages; the Maneatis symmetric-load stage and its replica bias give a VCO with good supply-noise rejection |
+| TSPC flip-flop | True single-phase clock flip-flop, a fast dynamic flip-flop often used in high-speed dividers |
+| Clock domain, CDC, synchronizer | Logic clocked by one clock; passing signals between clocks; flip-flops that pass them safely |
+| Hard macro | A block laid out separately and placed in the design as fixed layout |
+| Standard cell | A pre-designed logic gate or flip-flop from a library, used by synthesis tools |
+| Full custom | Analog or high-speed circuits designed transistor by transistor |
+| PDK | Process design kit: the foundry's transistor models, design rules and libraries (here GF180MCU) |
+| DRC, LVS, PEX | Design rule check, layout versus schematic, and parasitic extraction: the main layout verification steps |
+| Process corners (tt, ss, ff) | Typical, slow and fast transistor variants used to check that a design works on every chip |
+| STA (static timing analysis) | Checks that every digital signal arrives before the next clock edge |
+| GDS, LEF | The full layout file, and an abstract view with only the outline and pins |
+| PDN | Power distribution network: the grid of wires that carries the supply across the chip |
+| Decap | A capacitor between the supply rails that steadies the supply voltage |
+| Antenna rule | A manufacturing rule limiting long wires connected to transistor gates |
+| Open drain | An output that can only pull low; an external pull-up resistor makes the high level |
