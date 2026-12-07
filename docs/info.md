@@ -523,11 +523,49 @@ The analog testbenches in `analog/sim` run ngspice with the GF180MCU models:
 
 ## External hardware
 
-* A reference clock on `clk` (the TT clock, 25 MHz typical).
+* A reference clock on `clk` (the TT clock, 25 MHz typical). For the lowest jitter, use a crystal oscillator
+  module (see below).
 * An I2C host with pull-ups on uio[0] (SDA) and uio[1] (SCL), for example the demo-board RP2040. In pin mode only
   the DIP switches are needed.
 * An oscilloscope or frequency counter on CH0..CH3, CK_MON and FB_MON. Keep the observed outputs at or below
   ~50 MHz (see "Output pins and noise").
+
+### Reference clock: use an oscillator module, not a bare crystal
+
+The PLL copies the quality of its reference. Phase noise of the reference that lies inside the loop bandwidth
+appears at the output multiplied by f_vco / f_ref, which is 20 * log10(f_vco / f_ref) in decibels: about 30 dB at
+800 MHz from 25 MHz. A clean reference therefore matters as much as the PLL itself. If the RP2040 on the demo
+board generates `clk`, its jitter will probably dominate the 3 to 8 ps of the PLL.
+
+**Recommended: a crystal oscillator module** (**XO**, or a temperature-compensated **TCXO**) driving `clk`. Such a
+module is a crystal together with a matched oscillator circuit in one small package, and it outputs a ready-made
+logic-level clock. It needs no change to the chip.
+
+**Not supported: a bare crystal.** A bare crystal is only a resonator. It needs an amplifier next to it, the
+**crystal oscillator** circuit (usually a **Pierce oscillator**: an inverting amplifier with a feedback resistor,
+and the crystal plus two load capacitors in the feedback path). This chip has no such amplifier, and adding one
+through either kind of Tiny Tapeout pin has drawbacks:
+
+* **Through the digital pins** (crystal from a `uo` output back to a `ui` input, a so-called gate oscillator):
+  not workable. On the way between the pad and the design, every Tiny Tapeout pin passes through the pad buffer
+  and the multiplexer that selects the active project. This adds a delay that is a noticeable part of a crystal's
+  period, and an amplifier gain and phase that the designer cannot control or simulate. The digital input also has
+  no way to be biased at mid-supply, which a Pierce amplifier needs. Such a loop is likely to oscillate at a wrong
+  frequency, set by the delay instead of the crystal, or not to start at all. On top of that, a large sine wave on
+  a digital input causes slow, noisy switching that adds jitter and couples into neighbouring pins.
+* **Through analog pins** (an on-chip Pierce amplifier on two `ua` pins): possible in principle, since the GF180
+  Tiny Tapeout flow offers analog pins, but not worth it for this design:
+  * Analog pins reach the design through switches with series resistance and capacitance. On earlier Tiny Tapeout
+    shuttles this was a few hundred ohms and several pF per pin; the GF180 values would have to be checked. With
+    the crystal's load capacitors on the board, the resistance forms a low-pass filter inside the oscillator loop:
+    500 Ohm with 20 pF has its corner at 16 MHz, below a 25 MHz crystal. This costs gain and phase, so the
+    amplifier needs much more current, and it can fail to start on slow silicon.
+  * Analog pins have cost extra on some shuttles, and they require the analog tile template and a different power
+    setup, so the whole tile would have to be hardened again.
+  * The frequency counter and lock detector measure against `clk`. With a separate crystal reference their gate
+    timing would have to move to the reference clock domain.
+  * An on-chip oscillator built behind lossy pins is unlikely to reach the phase noise of a commercial XO, so it
+    would save one part on the board but give a worse reference.
 
 ## Glossary
 
