@@ -401,7 +401,9 @@ def main():
     lib.ly.write(cells_gds)
     sig, single = write_def(os.path.join(BUILD, "place.def"), W, H, pwr, pins)
     print(f"{len(sig)} routed nets; single-pin nets (in-cell only): {single}")
-    if "--no-route" not in sys.argv:
+    if "--merge-only" in sys.argv:
+        pass
+    elif "--no-route" not in sys.argv:
         open(os.path.join(BUILD, "route.tcl"), "w").write(OR_SCRIPT.format(
             tlef="/pdk_tlef/" + os.path.basename(TLEF), lef="/work/cells.lef", defin="/work/place.def",
             drc="/work/drt.rpt", defout="/work/routed.def"))
@@ -467,6 +469,46 @@ def merge(W, H, pwr, pins):
     out = os.path.join(BUILD, f"{TOP}.gds")
     ly.write(out)
     print("wrote", out)
+    write_macro_lef(os.path.join(BUILD, f"{TOP}.lef"), W, H, pwr, pins)
+
+
+def write_macro_lef(fn, W, H, pwr, pins, clear=0.3):
+    """abstract for the top-level flow: Metal3 signal pins on the west edge, Metal3 power
+    stripes as vdd/vss pins (the top-level Metal4 grid drops Via3 on them), and obstructions
+    covering Metal1/Metal2 and all of Metal3 except the pins (no routing through the macro
+    below Metal4)."""
+    f = lambda v: f"{v:.3f}"  # noqa: E731
+    box = db.DBox(0, 0, W, H)
+    keep = db.Region()
+    for layer, b, net in pwr:
+        if layer == "m3":
+            keep.insert(db.Box(db.DBox(*b).enlarged(clear, clear).to_itype(0.001)))
+    for name, (dr, b) in pins.items():
+        keep.insert(db.Box(db.DBox(*b).enlarged(clear, clear).to_itype(0.001)))
+    m3obs = (db.Region(box.to_itype(0.001)) - keep).merged()
+    rects = []
+    for poly in m3obs.each():
+        for t in poly.decompose_trapezoids():
+            bb = t.bbox()
+            rects.append(db.DBox(bb.left * 0.001, bb.bottom * 0.001, bb.right * 0.001, bb.top * 0.001))
+    o = [f"VERSION 5.7 ;", 'BUSBITCHARS "[]" ;', 'DIVIDERCHAR "/" ;', f"MACRO {TOP}",
+         "  CLASS BLOCK ;", f"  FOREIGN {TOP} ;", "  ORIGIN 0.000 0.000 ;", f"  SIZE {f(W)} BY {f(H)} ;",
+         "  SYMMETRY X Y ;"]
+    for name, (dr, (x0, y0, x1, y1)) in pins.items():
+        o += [f"  PIN {name}", f"    DIRECTION {dr} ;", "    USE SIGNAL ;", "    PORT",
+              "      LAYER Metal3 ;", f"        RECT {f(x0)} {f(y0)} {f(x1)} {f(y1)} ;", "    END", f"  END {name}"]
+    for net, use in (("vdd", "POWER"), ("vss", "GROUND")):
+        o += [f"  PIN {net}", "    DIRECTION INOUT ;", f"    USE {use} ;", "    PORT", "      LAYER Metal3 ;"]
+        for layer, (x0, y0, x1, y1), n in pwr:
+            if layer == "m3" and n == net:
+                o.append(f"        RECT {f(x0)} {f(y0)} {f(x1)} {f(y1)} ;")
+        o += ["    END", f"  END {net}"]
+    o += ["  OBS", "    LAYER Metal1 ;", f"      RECT 0.000 0.000 {f(W)} {f(H)} ;",
+          "    LAYER Metal2 ;", f"      RECT 0.000 0.000 {f(W)} {f(H)} ;", "    LAYER Metal3 ;"]
+    o += [f"      RECT {f(b.left)} {f(b.bottom)} {f(b.right)} {f(b.top)} ;" for b in rects]
+    o += ["  END", f"END {TOP}", "END LIBRARY", ""]
+    open(fn, "w").write("\n".join(o))
+    print("wrote", fn)
 
 
 if __name__ == "__main__":
