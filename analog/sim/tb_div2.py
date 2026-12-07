@@ -1,40 +1,43 @@
 #!/usr/bin/env python3
 """TSPC divide-by-2: max/min input frequency over corners.
-The clock comes through the real D2S output buffer sizes (inverter 8/4 driven by 3/1.5)."""
+The clock comes through the D2S output buffer (pll_design.D2S sizes)."""
 import sys, os, json
-import numpy as np
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts'))
 from spicelib import header, run, crossings
+from gen_spice import fmt_dev
+from pll_design import D2S, inv
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, '..', 'spice', 'pll_analog.spice')
 
 
-def net(f, corner='typical', temp=27, vdd=3.3, cload=30, out='w_div2.dat', ncyc=16):
+# the two-inverter D2S output buffer, ck0 -> ck
+BUF = "\n".join(fmt_dev(*dev, lvs=True).replace(" vss", " 0")
+                for dev in inv("I1", "ck0", "c", D2S["wb1p"], D2S["wb1n"]) + inv("I2", "c", "ck", D2S["wb2p"], D2S["wb2n"]))
+
+
+def net(f, corner='typical', temp=27, vdd=3.3, cload=30, ncyc=16):
     T = 1 / f
     tr = min(T / 5, 150e-12)
     return header(corner, temp) + f"""
 .include {LIB}
 Vdd vdd 0 {vdd}
 Vck ck0 0 pulse(0 {vdd} 0.2n {tr} {tr} {T/2-tr} {T})
-XI1p c ck0 vdd vdd pfet_03v3 w=3u l=0.28u
-XI1n c ck0 0 0 nfet_03v3 w=1.5u l=0.28u
-XI2p ck c vdd vdd pfet_03v3 w=8u l=0.28u nf=2
-XI2n ck c 0 0 nfet_03v3 w=4u l=0.28u
+{BUF}
 XD vdd 0 ck out div2
 Cl out 0 {cload}f
 .control
 set wr_singlescale
+save v(ck) v(out)
 tran {T/100:.4g} {ncyc*T + 0.2e-9} 0
-wrdata {out} v(ck) v(out)
+wrdata w.dat v(ck) v(out)
 .endc
 .end
 """
 
 
 def check(f, **kw):
-    out = f"w_div2_{os.getpid()}.dat"
-    run(net(f, out=out, **kw))
-    d = np.loadtxt(out); os.unlink(out)
+    d, _ = run(net(f, **kw), data='w.dat')
     t, ck, o = d[:, 0], d[:, 1], d[:, 2]
     vdd = kw.get('vdd', 3.3)
     sl = t > t[-1] / 2

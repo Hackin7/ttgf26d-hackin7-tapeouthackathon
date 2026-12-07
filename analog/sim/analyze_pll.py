@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import sys, numpy as np
-sys.path.insert(0, '.')
+sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 from spicelib import crossings
 import matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
 fn = sys.argv[1]; fref = float(sys.argv[2]) if len(sys.argv) > 2 else 25e6; N = float(sys.argv[3]) if len(sys.argv) > 3 else 32
