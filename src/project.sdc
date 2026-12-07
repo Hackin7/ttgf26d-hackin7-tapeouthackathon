@@ -9,11 +9,13 @@
 #     4 clk cycles after FCNT was updated (upd in project.v). FCNT is held for the whole
 #     gate window (>= 1024 cycles), and every I2C write to CTRL / N_INT / FRAC / LOOP /
 #     GATE / TOL / CFG2 and every cfg_toggle flip (a pin-mode N_INT / REF_DBL change
-#     comes with one) restart the evaluation (ev cleared, window discarded), so these paths
-#     have 4 cycles.
+#     comes with one) restart the evaluation in the next cycle (ev cleared, the evaluation
+#     in that cycle cancelled, window discarded), so these paths have 4 cycles.
 #   - GATE and REF_DBL (CTRL[5]) set the gate window and the
 #     counter increment. A change restarts and discards the current window, so the
 #     counter may settle for a few cycles.
+#   - UP / DN (uo_out[6:5] with UPDN_OUT = 1) show the PFD pulses for a scope;
+#     their timing to clk does not matter, so they are false paths.
 #   - The I2C byte engine state (bit counter, shift register, mode, register pointer)
 #     changes only on a filtered SCL edge or a START / STOP, and is used on a later SCL
 #     edge (the write strobe, the read-data load, the next shift).  SCL high and low
@@ -68,3 +70,6 @@ if {[llength $hk_i2c]} {
 puts "\[INFO] project.sdc: [llength $hk_cfg] config/FCNT flops -> [llength $hk_eval] evaluation flops,\
       [llength $hk_gate] GATE/CTRL flops -> [llength $hk_cnt] counter flops,\
       [llength $hk_i2c] I2C state flops -> all (4-cycle multicycle)"
+
+# PFD pulse monitors (asynchronous observation outputs)
+set_false_path -through [get_pins -quiet {u_pll_dig/up_mon u_pll_dig/dn_mon}]

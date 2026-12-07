@@ -278,8 +278,11 @@ module tt_um_hackin7_tapeouthackathon (
   reg         win_r;      // window boundary (one cycle after the timer condition)
   reg         discard;    // current window contains a restart
   reg  [2:0]  ev;         // take delayed by 1..3 cycles
-  reg         upd;        // take delayed by 4 cycles: lock evaluation (FCNT stable since)
+  reg         upd_q;      // take delayed by 4 cycles
   wire        restart;    // config / band / gate change, MON_EN = 0
+  // lock evaluation (FCNT stable since 4 cycles; cancelled in the cycle of a restart,
+  // whose new register values are not yet settled in the evaluation logic)
+  wire        upd = upd_q & ~restart;
 
   wire        mon_edge = mon_s[1] & ~mon_s[2];
 
@@ -333,10 +336,10 @@ module tt_um_hackin7_tapeouthackathon (
       win_r   <= 1'b0;
       discard <= 1'b1;
       ev      <= 3'd0;
-      upd     <= 1'b0;
+      upd_q   <= 1'b0;
     end else begin
       win_r      <= win_end;
-      {upd, ev}  <= restart ? 4'd0 : {ev, take};
+      {upd_q, ev} <= restart ? 4'd0 : {ev, take};
       if (win_r) begin
         win_tgl <= ~win_tgl;
         discard <= restart;
@@ -379,8 +382,15 @@ module tt_um_hackin7_tapeouthackathon (
 
   // discard the current window (and reset the lock evaluation) on config / loop /
   // band / gate / tolerance writes (0x00..0x07, 0x0D), cfg_toggle flips and while
-  // the monitor is off
-  assign restart = apply | ~m_mon | (wr_stb & ((wr_addr[4:3] == 2'b00) | (wr_addr == 5'h0D)));
+  // the monitor is off. wr_rs follows such a write by one cycle, when the new value is
+  // in its register: a window that ends in the cycle of the write itself was measured
+  // with the old values and is kept (its lock evaluation is cancelled by wr_rs), and
+  // the I2C write strobe stays out of the timing path into FCNT.
+  reg wr_rs;
+  always @(posedge clk or negedge rstn)
+    if (!rstn) wr_rs <= 1'b0;
+    else       wr_rs <= wr_stb & ((wr_addr[4:3] == 2'b00) | (wr_addr == 5'h0D));
+  assign restart = apply | ~m_mon | wr_rs;
 
   // band search order 1 -> 2 -> 0 -> 3 -> 1
   wire [1:0] ab_next = (ab_band == 2'd1) ? 2'd2 :

@@ -125,7 +125,7 @@ Tapeout GF180MCU chip and its carrier board. Refer to the Tiny Tapeout documenta
 |---|---|---|---|---|---|
 | supply voltage | 3.0 | 3.3 | 3.6 | V | |
 | junction temperature | -40 | 27 | 125 | C | the VCO range narrows at high temperature, see 5.3 |
-| reference frequency f_ref | 4 | 25 | 50 | MHz | 50 MHz is the Tiny Tapeout clock limit. @@DS_TIMING_REF@@ |
+| reference frequency f_ref | 4 | 25 | 50 | MHz | 50 MHz is the Tiny Tapeout clock limit. The control logic meets timing at 50 MHz over the full temperature and supply range |
 | phase-detector frequency f_pfd | 4 | 25 | 50 | MHz | f_ref, or 2 * f_ref with REF_DBL |
 | reference duty cycle with REF_DBL = 1 | 45 | 50 | 55 | % | a duty-cycle error gives a spur at f_ref |
 | I2C clock frequency f_SCL | | | 1000 | kHz | f_SCL = 1 MHz needs f_ref >= 25 MHz |
@@ -235,7 +235,7 @@ point with ICP = 15; with ICP = 7 the clamp holds Vc about 0.17 V higher and the
 | parameter | conditions | min | typ | max | unit | source |
 |---|---|---|---|---|---|---|
 | fast digital macro power | ckv = 714 MHz, default switching activity | | 30 | | mW | STA |
-| control logic power | f_ref = 50 MHz, default switching activity | | @@DS_POWER@@ | | mW | STA |
+| control logic power | f_ref = 50 MHz, default switching activity | 4.9 | 6.0 | 7.4 | mW | STA |
 
 The digital power figures assume a default switching activity for every net and should be read as upper-bound
 estimates. The fast digital macro scales roughly with f_vco.

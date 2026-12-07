@@ -228,9 +228,10 @@ async def read_fcnt(i2c):
 
 
 async def wait_window(dut, n=2):
-    """Wait for n FCNT updates (used gate windows; uo[7] toggles once per window)."""
+    """Wait for n FCNT updates (used gate windows; uo[7] toggles once per window).
+    upd_q (the lock-evaluation strobe) is a flip-flop, so the gate-level netlist keeps its name."""
     for _ in range(n):
-        await with_timeout(RisingEdge(dut.user_project.upd), 2000, "us")
+        await with_timeout(RisingEdge(dut.user_project.upd_q), 2000, "us")
 
 
 @cocotb.test()
