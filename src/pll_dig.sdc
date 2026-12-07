@@ -2,8 +2,10 @@
 # pll_dig.sdc - timing constraints for the hackin7_pll_dig hard macro
 # Cells: gf180mcu_as_sc_mcu7t3v3 (3.3 V). ckv = f_vco/2, constrained at 714 MHz (1.40 ns,
 # f_vco 1.43 GHz): above the clamp-limited VCO maximum (~1.25 GHz typical, post-layout).
-# Only a tt library exists; the slow corner is estimated as tt x 1.5, so keep
-# >= 1/3 of the period as tt slack on the ckv / hck / pre paths.
+# Only a tt library exists for these cells. Scaling tt by 1.5 for the slow corner gives
+# ~475 MHz ckv, still above the slow-corner VCO maximum (ss/125C/3.0V: ~710 MHz f_vco,
+# i.e. ~355 MHz ckv, clamp-limited). On fast silicon (ff/-40C/3.6V) FORCE_UP can push the
+# VCO to ~2 GHz, which may exceed the dividers; see the FORCE_UP/DN notes in docs/info.md.
 #
 # Clock structure (see src/pll_dig.v):
 #   ckv     primary, f_vco/2 from hackin7_pll_analog -> DMP /2/3, FB retiming,
