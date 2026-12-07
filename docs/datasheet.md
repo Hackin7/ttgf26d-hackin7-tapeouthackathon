@@ -27,7 +27,7 @@ will replace them. The source of every number is listed in the [Electrical chara
   * deterministic phase alignment of all outputs on a SYNC command
 * On-chip **frequency counter** and **lock detector**, readable over I2C
 * **Automatic VCO band selection** and automatic recovery from VCO overrange
-* Open-loop **test modes** (FORCE_UP, FORCE_DN) to measure the VCO tuning range
+* Open-loop **test modes** (FORCE_UP, FORCE_DN) to measure the top of each VCO band
 * **I2C target interface**, 100 kHz to 1 MHz; address 0x30 to 0x33, selected with two pins
 * **Pin-programmable mode** for integer-N operation without software
 * 3.3 V supply, GF180MCU 180 nm CMOS, 2 Tiny Tapeout tiles (346.64 um x 325.36 um)
@@ -389,9 +389,12 @@ confirms the average frequency, not the phase.
 
 #### 7.3.10 Open-loop test modes
 
-FORCE_UP (CONFIG2[4]) holds the charge pump on in the up direction, which drives the VCO to the top of the band.
-FORCE_DN (CONFIG2[5]) drives it to the bottom. Setting both holds Vc. The frequency counter keeps measuring, so
-the tuning range of each band can be read out. Lock detection, AUTOBAND and AUTO_RECOVER are paused while a force
+FORCE_UP (CONFIG2[4]) holds the charge pump on in the up direction, which drives Vc to its clamp and the VCO to
+the top of the band. FORCE_DN (CONFIG2[5]) holds it on in the down direction, which pulls Vc to VDD: the VCO stops
+(it does not run below its start-up frequency, about 300 MHz in band 0 and 320 MHz to 450 MHz in bands 1 to 3 for
+typical silicon), and FCNT reads 0. Setting both holds Vc at its present value. The frequency counter keeps
+measuring, so the maximum frequency of each band can be read out, and a band's frequency at any Vc on the way up
+by clearing FORCE_UP early (both bits set). Lock detection, AUTOBAND and AUTO_RECOVER are paused while a force
 bit is set. The force bits work in I2C mode only.
 
 > **Caution.** On fast silicon at low temperature, FORCE_UP can drive the VCO to about 2 GHz, which is above the
@@ -517,7 +520,7 @@ Writing this register commits N_INT, N_FRAC, SDM_ORDER and DITHER.
 | bit | field | description |
 |---|---|---|
 | 7:6 | - | Reserved, read 0 |
-| 5 | FORCE_DN | 1 = force the charge pump down (lowest frequency). I2C mode only |
+| 5 | FORCE_DN | 1 = force the charge pump down: Vc goes to VDD and the VCO stops. I2C mode only |
 | 4 | FORCE_UP | 1 = force the charge pump up (highest frequency). Both FORCE bits = 1: hold Vc. I2C mode only |
 | 3 | AUTOBAND | 1 = search the VCO band automatically |
 | 2 | AUTO_RECOVER | 1 = restart the PLL when the VCO runs too fast |

@@ -193,8 +193,9 @@ This part handles everything that does not need to be fast: configuration, measu
   the dividers. This catches a VCO that runs faster than the dividers can follow.
 * **FORCE_UP / FORCE_DN** (CONFIG2, I2C mode) run the loop **open**, that is with the feedback ignored: up = 1 or
   dn = 1 continuously, or with both bits set up = dn = 0 so that Vc holds. Lock detect, AUTOBAND and AUTO_RECOVER
-  are off while forcing, and the VCO_BAND field selects the band. Use this to measure the VCO **tuning range** with
-  FCNT. FORCE_UP drives Vc to its clamp, the highest frequency of the band: about 1.25 GHz in band 0 for typical
+  are off while forcing, and the VCO_BAND field selects the band. Use this to measure the top of each VCO band with
+  FCNT. FORCE_DN pulls Vc to VDD, which stops the VCO (a ring oscillator does not run below a start-up frequency,
+  about 300 MHz in band 0); FCNT then reads 0. FORCE_UP drives Vc to its clamp, the highest frequency of the band: about 1.25 GHz in band 0 for typical
   silicon, but up to about 2 GHz on fast silicon at low temperature. Above f_vco = 1.43 GHz (ckv = 714 MHz, the
   timing limit of the dividers) the prescaler can miscount, and FCNT then reads low or garbage. Nothing in the loop
   pulls the VCO back down while a force bit is set. To recover, clear FORCE_UP and set FORCE_DN (Vc ramps back to
