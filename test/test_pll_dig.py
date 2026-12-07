@@ -9,7 +9,7 @@ import random
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge, Timer, with_timeout
+from cocotb.triggers import ClockCycles, FallingEdge, First, ReadOnly, RisingEdge, Timer, with_timeout
 from cocotb.utils import get_sim_time
 
 T_CKV_PS = 1000  # ideal 1 GHz ckv clock
@@ -280,33 +280,49 @@ async def test_fractional_average(dut):
             assert max(per) - min(per) >= 3, "MASH-1-1-1 should produce multiple values"
 
 
+async def overlaps(dut, k):
+    """Widths (ps) of the next k intervals in which up and dn are both high (the PFD reset
+    pulse: nand2 + 2 buffers + nor2b + RN -> Q of the PFD flops)."""
+    res = []
+    while len(res) < k:
+        await First(RisingEdge(dut.up), RisingEdge(dut.dn))
+        await ReadOnly()
+        if int(dut.up.value) and int(dut.dn.value):
+            t0 = now_ps()
+            await First(FallingEdge(dut.up), FallingEdge(dut.dn))
+            res.append(now_ps() - t0)
+        await Timer(1, unit="ps")
+    return res
+
+
 @cocotb.test()
 async def test_pfd(dut):
-    """PFD: up/dn pulse width follows the ref/fb phase error, overlap only for the reset delay."""
+    """PFD (standard-cell gates): up/dn pulse width follows the ref/fb phase error in both
+    directions; up and dn overlap once per period for the reset delay only."""
     await reset(dut)
     n = 40  # FB = 25 MHz
     await set_cfg(dut, n)
-    # reference slightly faster than FB: phase error grows -> up pulses widen
-    cocotb.start_soon(Clock(dut.ref_clk, n * T_CKV_PS - 50, unit="ps").start())
-    await Timer(200, unit="ns")
-    widths = []
-    for _ in range(20):
-        await RisingEdge(dut.up)
-        t0 = now_ps()
-        await FallingEdge(dut.up)
-        widths.append(now_ps() - t0)
-    assert all(w > 0 for w in widths)
-    diffs = [b - a for a, b in zip(widths, widths[1:])]
-    # phase error changes by 50 ps per reference period (wrap-around allowed once)
-    assert sum(1 for x in diffs if abs(x - 50) <= 2) >= len(diffs) - 2, f"up widths {widths}"
-    # overlap check: sample at random (non ckv-aligned) times; up and dn are both high
-    # only during the ~250 ps reset delay once per reference period (~0.6 %)
-    both = 0
-    for _ in range(2000):
-        await Timer(random.randint(1001, 97001) + random.choice([137, 391, 613, 859]), unit="ps")
-        if int(dut.up.value) == 1 and int(dut.dn.value) == 1:
-            both += 1
-    assert both < 40, f"up and dn simultaneously high too often ({both}/2000)"
+    for step, lead in ((-50, dut.up), (+50, dut.dn)):
+        # reference faster (slower) than FB: phase error grows -> up (dn) pulses widen
+        clk = cocotb.start_soon(Clock(dut.ref_clk, n * T_CKV_PS + step, unit="ps").start())
+        await Timer(200, unit="ns")
+        widths = []
+        for _ in range(20):
+            await RisingEdge(lead)
+            t0 = now_ps()
+            await FallingEdge(lead)
+            widths.append(now_ps() - t0)
+        diffs = [b - a for a, b in zip(widths, widths[1:])]
+        # phase error changes by 50 ps per reference period (wrap-around allowed once)
+        assert sum(1 for x in diffs if abs(x - 50) <= 2) >= len(diffs) - 2, f"{lead._name} widths {widths}"
+        ov = await overlaps(dut, 10)
+        # reset delay of the gates (typical corner): ~0.6 ns, the same every period
+        assert all(300 <= w <= 900 for w in ov) and max(ov) - min(ov) <= 2, f"overlap {ov} ps"
+        dut._log.info(f"ref {'leads' if step < 0 else 'lags'}: {lead._name} pulses widen by 50 ps per "
+                      f"period, up/dn overlap {ov[0]} ps")
+        clk.kill()
+        dut.ref_clk.value = 0
+        await Timer(200, unit="ns")
 
 
 @cocotb.test()
