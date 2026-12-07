@@ -35,13 +35,17 @@ def _nf(w, nf):
     return max(nf, math.ceil(w / WF_MAX - 1e-9))
 
 
+def _mos(model, name, d, g, s, b, w, l, nf, m, auto_nf):
+    """auto_nf=False for MOS capacitors, which live in the taller cap block"""
+    return (name, model, dict(d=d, g=g, s=s, b=b), dict(w=w, l=l, nf=_nf(w, nf) if auto_nf else nf, m=m))
+
+
 def n(name, d, g, s, b="vss", w=1.0, l=0.28, nf=1, m=1, auto_nf=True):
-    return (name, NF, dict(d=d, g=g, s=s, b=b), dict(w=w, l=l, nf=_nf(w, nf) if auto_nf else nf, m=m))
+    return _mos(NF, name, d, g, s, b, w, l, nf, m, auto_nf)
 
 
 def p(name, d, g, s, b="vdd", w=1.0, l=0.28, nf=1, m=1, auto_nf=True):
-    """auto_nf=False for MOS capacitors, which live in the taller cap block"""
-    return (name, PF, dict(d=d, g=g, s=s, b=b), dict(w=w, l=l, nf=_nf(w, nf) if auto_nf else nf, m=m))
+    return _mos(PF, name, d, g, s, b, w, l, nf, m, auto_nf)
 
 
 def r(name, pp, m, b="vss", w=1.0, l=10.0):
@@ -72,7 +76,7 @@ for side in ("p", "n"):
     for bit, (wc, lc, ws) in enumerate([(VCO["wc0"], VCO["lc0"], VCO["wsw0"]), (VCO["wc1"], VCO["lc1"], VCO["wsw1"])]):
         x = "x%d%s" % (bit, side)
         d += [n("MC%d%s" % (bit, side), x, o, x, w=wc, l=lc, nf=1),
-              n("MS%d%s" % (bit, side), x, "b%d" % bit, "vss", w=ws, l=0.28, nf=1 if ws <= 4 else 2)]
+              n("MS%d%s" % (bit, side), x, "b%d" % bit, "vss", w=ws, l=0.28)]
 subckt("vco_dcell", ["vdd", "vss", "inp", "inn", "outp", "outn", "vbn", "vc", "b0", "b1"], d)
 
 # Replica bias: I_tail = 2 * I(load PMOS @ Vsg = VDD - vc)
@@ -83,7 +87,7 @@ subckt("vco_bias", ["vdd", "vss", "vc", "vbn", "enb"], [
 ])
 
 # Ring of VCO_STAGES differential cells, last stage crossed (one net inversion).
-VCO_STAGES = int(os.environ.get("VCO_STAGES", "4"))
+VCO_STAGES = 4
 _ring = []
 for k in range(VCO_STAGES):
     last = k == VCO_STAGES - 1
@@ -123,17 +127,17 @@ d = [p("MSWR", "rtop", "enb", "vdd", w=2.0),
      n("MNR", "nr", "nr", "vss", w=4.0, l=2.0),
      n("MNM", "pb0", "nr", "vss", w=0.5, l=2.0),
      p("MP0", "pb0", "pb0", "vdd", w=2.0, l=2.0),
-     p("MPU0", "isum", "pb0", "vdd", w=2.0, l=2.0),
+     p("MPU0", "vbncp", "pb0", "vdd", w=2.0, l=2.0),
      p("MPU1", "i1", "pb0", "vdd", w=2.0, l=2.0),
-     p("MPS1", "isum", "icpb0", "i1", w=1.0),
+     p("MPS1", "vbncp", "icpb0", "i1", w=1.0),
      p("MPU2", "i2", "pb0", "vdd", w=4.0, l=2.0, nf=2),
-     p("MPS2", "isum", "icpb1", "i2", w=1.0),
+     p("MPS2", "vbncp", "icpb1", "i2", w=1.0),
      p("MPU4", "i4", "pb0", "vdd", w=8.0, l=2.0, nf=4),
-     p("MPS4", "isum", "icpb2", "i4", w=1.0),
-     n("MNCP", "isum", "isum", "vss", w=4.0, l=2.0),
-     n("MNP", "vbpcp", "isum", "vss", w=4.0, l=2.0),
+     p("MPS4", "vbncp", "icpb2", "i4", w=1.0),
+     n("MNCP", "vbncp", "vbncp", "vss", w=4.0, l=2.0),
+     n("MNP", "vbpcp", "vbncp", "vss", w=4.0, l=2.0),
      p("MPP", "vbpcp", "vbpcp", "vdd", w=8.0, l=2.0, nf=2),
-     n("MOFF1", "isum", "enb", "vss", w=0.5),
+     n("MOFF1", "vbncp", "enb", "vss", w=0.5),
      n("MOFF2", "nr", "enb", "vss", w=0.5),
      p("MOFF3", "vbpcp", "en", "vdd", w=0.5),
      p("MOFF4", "pb0", "en", "vdd", w=0.5),
@@ -144,9 +148,7 @@ d = [p("MSWR", "rtop", "enb", "vdd", w=2.0),
      ]
 for i in range(3):
     d += inv("XI%d" % i, "icp%d" % i, "icpb%d" % i, 1.0, 0.5)
-subckt("cp_bias", ["vdd", "vss", "en", "enb", "icp0", "icp1", "icp2", "vbncp", "vbpcp", "vclg"],
-       [(nm.replace("isum", "vbncp") if False else nm, md, {k: ("vbncp" if v == "isum" else v) for k, v in pins.items()}, prm)
-        for (nm, md, pins, prm) in d])
+subckt("cp_bias", ["vdd", "vss", "en", "enb", "icp0", "icp1", "icp2", "vbncp", "vbpcp", "vclg"], d)
 
 # ---------------------------------------------------------------------------
 # Charge pump: current-steering switches + unity-gain buffer (keeps the
@@ -228,11 +230,14 @@ d = inv("XEN1", "pll_en", "enb", 2.0, 1.0) + inv("XEN2", "enb", "en", 2.0, 1.0)
 # (NMOS gate=vdd in N rows, PMOS gate=vss in P rows).  analog/layout/pnr.py records
 # their totals in decap.json so that LVS and the simulations include them.
 _DCJ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "decap.json")
-DECAP = json.load(open(_DCJ)) if os.path.exists(_DCJ) else {}
-if DECAP.get("n"):
-    d.append(n("DCN", "vss", "vdd", "vss", w=DECAP["n"]["w"], l=DECAP["n"]["l"], nf=DECAP["n"]["nf"], auto_nf=False))
-if DECAP.get("p"):
-    d.append(p("DCP", "vdd", "vss", "vdd", w=DECAP["p"]["w"], l=DECAP["p"]["l"], nf=DECAP["p"]["nf"], auto_nf=False))
+DECAP = {}
+if os.path.exists(_DCJ):
+    with open(_DCJ) as f:
+        DECAP = json.load(f)
+for kind, mos, name, gate, rail in (("n", n, "DCN", "vdd", "vss"), ("p", p, "DCP", "vss", "vdd")):
+    if DECAP.get(kind):
+        dc = DECAP[kind]
+        d.append(mos(name, rail, gate, rail, rail, w=dc["w"], l=dc["l"], nf=dc["nf"], auto_nf=False))
 subckt("pll_analog",
        ["vdd", "vss", "up", "dn", "pll_en", "icp0", "icp1", "icp2", "cp_offset", "band0", "band1", "ckv"],
        d,

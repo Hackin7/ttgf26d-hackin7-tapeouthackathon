@@ -7,19 +7,22 @@ sys.path.insert(0, os.path.dirname(__file__))
 from pll_design import SUBCKTS, ORDER, NF, PF, RH  # noqa: E402
 
 
+def junction(prm):
+    """S/D junction areas and perimeters (ad/as/pd/ps) for 0.18 um wide S/D regions per finger edge."""
+    w, nf = prm["w"], prm["nf"]
+    wf = w / nf
+    ad = int((nf + 1) / 2) * wf * 0.18
+    as_ = int((nf + 2) / 2) * wf * 0.18
+    pd = 2 * int((nf + 1) / 2) * (wf + 0.18)
+    ps = 2 * int((nf + 2) / 2) * (wf + 0.18)
+    return f"ad={ad:.4g}p as={as_:.4g}p pd={pd:.4g}u ps={ps:.4g}u"
+
+
 def fmt_dev(name, model, pins, prm, lvs=False):
     if model in (NF, PF):
-        w, l, nf, m = prm["w"], prm["l"], prm.get("nf", 1), prm.get("m", 1)
+        w, l, nf, m = prm["w"], prm["l"], prm["nf"], prm["m"]
         s = f"X{name} {pins['d']} {pins['g']} {pins['s']} {pins['b']} {model} w={w:g}u l={l:g}u nf={nf} m={m}"
-        if not lvs:
-            # junction areas/perimeters assuming 0.18um wide S/D regions per finger edge
-            wf = w / nf
-            ad = int((nf + 1) / 2) * wf * 0.18
-            as_ = int((nf + 2) / 2) * wf * 0.18
-            pd = 2 * int((nf + 1) / 2) * (wf + 0.18)
-            ps = 2 * int((nf + 2) / 2) * (wf + 0.18)
-            s += f" ad={ad:.4g}p as={as_:.4g}p pd={pd:.4g}u ps={ps:.4g}u"
-        return s
+        return s if lvs else s + " " + junction(prm)
     if model == RH:
         return f"X{name} {pins['p']} {pins['m']} {pins['b']} {model} r_width={prm['w']:g}u r_length={prm['l']:g}u"
     raise ValueError(model)

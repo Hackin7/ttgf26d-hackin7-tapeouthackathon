@@ -41,28 +41,26 @@ def parse(fn):
             prm = {k.lower(): units(v) for k, v in (x.split("=", 1) for x in t[1:] if "=" in x)}
             keep = {k: prm[k] for k in ("w", "l", "nf", "m", "r_width", "r_length") if k in prm}
             keep.setdefault("m", 1.0)
-            keep["m"] = float(keep["m"])
-            if "nf" in keep:
-                keep["nf"] = float(keep["nf"])
             subs[sc]["inst"][t[0]] = (tuple(nodes[:-1]), nodes[-1], tuple(sorted(keep.items())))
     return subs
 
 
-a, b = parse(sys.argv[1]), parse(sys.argv[2])
-bad = 0
-for name in sorted(set(a) | set(b)):
-    if name not in a or name not in b:
-        print("missing subckt", name, "in", sys.argv[1] if name not in a else sys.argv[2])
-        bad += 1
-        continue
-    if a[name]["ports"] != b[name]["ports"]:
-        print(name, "port mismatch", a[name]["ports"], b[name]["ports"])
-        bad += 1
-    ia, ib = a[name]["inst"], b[name]["inst"]
-    for i in sorted(set(ia) | set(ib)):
-        if ia.get(i) != ib.get(i):
-            print(name, i, ia.get(i), "!=", ib.get(i))
+if __name__ == "__main__":
+    a, b = parse(sys.argv[1]), parse(sys.argv[2])
+    bad = 0
+    for name in sorted(set(a) | set(b)):
+        if name not in a or name not in b:
+            print("missing subckt", name, "in", sys.argv[1] if name not in a else sys.argv[2])
             bad += 1
-    print(f"{name:12s} {len(ia):3d} / {len(ib):3d} instances")
-print("MATCH" if bad == 0 else f"{bad} MISMATCHES")
-sys.exit(bad != 0)
+            continue
+        if a[name]["ports"] != b[name]["ports"]:
+            print(name, "port mismatch", a[name]["ports"], b[name]["ports"])
+            bad += 1
+        ia, ib = a[name]["inst"], b[name]["inst"]
+        for i in sorted(set(ia) | set(ib)):
+            if ia.get(i) != ib.get(i):
+                print(name, i, ia.get(i), "!=", ib.get(i))
+                bad += 1
+        print(f"{name:12s} {len(ia):3d} / {len(ib):3d} instances")
+    print("MATCH" if bad == 0 else f"{bad} MISMATCHES")
+    sys.exit(bad != 0)
