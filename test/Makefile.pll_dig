@@ -1,4 +1,4 @@
-# Standalone unit test of pll_dig (ideal ckv clock).
+# Standalone unit test of hackin7_pll_dig (src/pll_dig.v) (ideal ckv clock).
 #   make -f Makefile.pll_dig
 # Results: results_pll_dig.xml (check with: python -m cocotb_tools.check_results results_pll_dig.xml)
 
@@ -10,7 +10,7 @@ SIM_BUILD        = sim_build/pll_dig
 VERILOG_SOURCES += $(SRC_DIR)/pll_dig.v
 COMPILE_ARGS    += -DSIM
 
-TOPLEVEL = pll_dig
+TOPLEVEL = hackin7_pll_dig
 COCOTB_TEST_MODULES = test_pll_dig
 
 export COCOTB_RESULTS_FILE = results_pll_dig.xml
