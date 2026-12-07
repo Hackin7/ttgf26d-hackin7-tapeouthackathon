@@ -16,7 +16,7 @@
 #           high for one PRE period, period P >= 2 PRE periods (N_k >= 4)
 #   hck     generated, Q of ckv flop u_ckg.hck (net "u_ckg.hck") = ckv/2 while any
 #           channel or the monitor is enabled -> channel compare, SYNC, CK_MON counter
-#   ref_clk primary, reference                                -> PFD "up" flop only
+#   ref_clk primary, reference -> (doubler: xnor with a delayed copy, mux) -> PFD "up" flop only
 # The clock-source flops ("b", "first", "u_ckg.hck") drive clock pins only; the DMP
 # state flop "a", the PRE flop "last" and the ckv flops q / qn carry the matching
 # timing as data.
@@ -27,10 +27,9 @@
 # patterns below and check with report_clock_properties / report_checks.
 #
 # Hardening flow notes (not SDC):
-#   - keep / dont_touch the explicit PFD cells u_pfd_up, u_pfd_dn, u_pfd_nand,
-#     u_pfd_dly0, u_pfd_dly1, u_pfd_rnu, u_pfd_snu, u_pfd_rnd, u_pfd_snd
-#     (librelane: RSZ_DONT_TOUCH_RX "u_pfd_.*"), otherwise the resizer removes the
-#     two delay buffers of the PFD reset path.
+#   - keep / dont_touch the explicit PFD cells u_pfd_* (flops, reset-delay taps,
+#     reference doubler; librelane: RSZ_DONT_TOUCH_RX "u_pfd_.*"), otherwise the
+#     resizer removes the delay buffers of the PFD reset path and the doubler.
 #   - place the ckv-domain flops (DMP, fb_rt, q/qn/hck, per channel qs/fa/fb/r/rn)
 #     compactly next to the ckv pin; no other signal needs to cross that area.
 #   - the hck domain (375 MHz) has up to ~9 gate levels in an area-mapped netlist
@@ -98,9 +97,11 @@ set_multicycle_path -hold  1 -from [get_clocks hck] -to [get_clocks ckv]
 # Configuration: n_int/n_frac/sdm_* are captured in the fbclk domain only >= 2
 # fbclk cycles after cfg_toggle changed (data stable long before).
 # force_*: static (act on the PFD flops' asynchronous set / clear).
+# ref_dbl / pfd_dly: static PFD settings (doubler mux select, reset-delay tap select).
 # ch_* / mon_en: quasi-static channel / monitor settings (a change may give one
 # short output pulse; phases are defined again after the next SYNC).
 set_false_path -from [get_ports {n_int[*] n_frac[*] sdm_order[*] sdm_dither force_up force_dn}]
+set_false_path -from [get_ports {ref_dbl pfd_dly[*]}]
 set_false_path -from [get_ports {ch_en[*] ch_half[*] ch_k[*] ch_phase[*] mon_en}]
 # cfg_toggle: 2-flop synchronizer in the fbclk domain; ch_sync: 2-flop + edge
 # detect in the hck domain
@@ -113,15 +114,16 @@ set_false_path -from [get_ports rst_n]
 # ----------------------------------------------------------------------------
 # Outputs
 # ----------------------------------------------------------------------------
-# up/dn: PFD flop outputs to the charge pump (asynchronous).
+# up/dn: PFD flop outputs to the charge pump (asynchronous); up_mon / dn_mon: their
+# gated copies for an output pin.
 # ch_out (incl. the K = 0 ckv gating) / ck_mon / fb_mon: clocks leaving the macro
 # (only their own jitter matters).
-set_false_path -to [get_ports {up dn ch_out[*] ck_mon fb_mon}]
+set_false_path -to [get_ports {up dn up_mon dn_mon ch_out[*] ck_mon fb_mon}]
 
 # ----------------------------------------------------------------------------
 # PFD (explicit cells)
 # ----------------------------------------------------------------------------
-# Asynchronous reset loop up/dn -> u_pfd_nand -> u_pfd_dly0 -> u_pfd_dly1 ->
+# Asynchronous reset loop up/dn -> u_pfd_nand -> u_pfd_dly* / u_pfd_tap* -> u_pfd_rst ->
 # u_pfd_rnu / u_pfd_rnd -> RN. Break it at the NAND: the reset pulse is a
 # self-timed analog-like path, not a synchronous one. The dn flop is clocked by
 # fb_rt (a ckv flop output, D = 1): no generated clock is needed, it only has to

@@ -27,6 +27,8 @@ module hackin7_pll_dig (
     input  wire        cfg_toggle,
     input  wire        force_up,
     input  wire        force_dn,
+    input  wire        ref_dbl,
+    input  wire [1:0]  pfd_dly,
     input  wire [3:0]  ch_en,
     input  wire [3:0]  ch_half,
     input  wire [11:0] ch_k,
@@ -37,7 +39,9 @@ module hackin7_pll_dig (
     output wire        dn,
     output wire [3:0]  ch_out,
     output wire        ck_mon,
-    output wire        fb_mon
+    output wire        fb_mon,
+    output wire        up_mon,
+    output wire        dn_mon
 );
 endmodule
 /* verilator lint_on UNDRIVEN */

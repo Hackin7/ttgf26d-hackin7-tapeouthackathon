@@ -147,6 +147,8 @@ async def reset(dut, ch=None):
     dut.cfg_toggle.value = 0
     dut.force_up.value = 0
     dut.force_dn.value = 0
+    dut.ref_dbl.value = 0
+    dut.pfd_dly.value = 0
     dut.ch_sync.value = 0
     dut.mon_en.value = 1
     (ch or ChCfg([(1, 0, 4, 0)])).apply(dut)  # CH0 = ckv / 16 (TT reset default)
@@ -282,7 +284,7 @@ async def test_fractional_average(dut):
 
 async def overlaps(dut, k):
     """Widths (ps) of the next k intervals in which up and dn are both high (the PFD reset
-    pulse: nand2 + 2 buffers + nor2b + RN -> Q of the PFD flops)."""
+    pulse: nand2 -> [pfd_dly taps] -> nor2 -> nor2 -> RN -> Q of the PFD flops)."""
     res = []
     while len(res) < k:
         await First(RisingEdge(dut.up), RisingEdge(dut.dn))
@@ -295,10 +297,21 @@ async def overlaps(dut, k):
     return res
 
 
+async def pulse_widths(sig, k):
+    res = []
+    for _ in range(k):
+        await RisingEdge(sig)
+        t0 = now_ps()
+        await FallingEdge(sig)
+        res.append(now_ps() - t0)
+    return res
+
+
 @cocotb.test()
 async def test_pfd(dut):
     """PFD (standard-cell gates): up/dn pulse width follows the ref/fb phase error in both
-    directions; up and dn overlap once per period for the reset delay only."""
+    directions; up and dn overlap once per period for the reset delay only, and the
+    overlap grows with pfd_dly (0..3)."""
     await reset(dut)
     n = 40  # FB = 25 MHz
     await set_cfg(dut, n)
@@ -306,23 +319,88 @@ async def test_pfd(dut):
         # reference faster (slower) than FB: phase error grows -> up (dn) pulses widen
         clk = cocotb.start_soon(Clock(dut.ref_clk, n * T_CKV_PS + step, unit="ps").start())
         await Timer(200, unit="ns")
-        widths = []
-        for _ in range(20):
-            await RisingEdge(lead)
-            t0 = now_ps()
-            await FallingEdge(lead)
-            widths.append(now_ps() - t0)
+        widths = await pulse_widths(lead, 20)
         diffs = [b - a for a, b in zip(widths, widths[1:])]
         # phase error changes by 50 ps per reference period (wrap-around allowed once)
         assert sum(1 for x in diffs if abs(x - 50) <= 2) >= len(diffs) - 2, f"{lead._name} widths {widths}"
-        ov = await overlaps(dut, 10)
-        # reset delay of the gates (typical corner): ~0.6 ns, the same every period
-        assert all(300 <= w <= 900 for w in ov) and max(ov) - min(ov) <= 2, f"overlap {ov} ps"
+        ovs = []
+        for d in range(4):
+            dut.pfd_dly.value = d
+            await Timer(100, unit="ns")
+            ov = await overlaps(dut, 8)
+            assert max(ov) - min(ov) <= 2, f"pfd_dly={d}: overlap not constant {ov} ps"
+            ovs.append(ov[0])
+        dut.pfd_dly.value = 0
+        # reset delay of the gates (typical corner): ~0.5 ns at pfd_dly = 0, each step longer
+        assert 250 <= ovs[0] <= 900, f"overlap {ovs} ps"
+        assert all(b - a >= 80 for a, b in zip(ovs, ovs[1:])), f"overlap vs pfd_dly {ovs} ps"
         dut._log.info(f"ref {'leads' if step < 0 else 'lags'}: {lead._name} pulses widen by 50 ps per "
-                      f"period, up/dn overlap {ov[0]} ps")
+                      f"period, up/dn overlap for pfd_dly 0..3: {ovs} ps")
         clk.kill()
         dut.ref_clk.value = 0
         await Timer(200, unit="ns")
+
+
+@cocotb.test()
+async def test_ref_doubler(dut):
+    """ref_dbl = 1: the up flop is clocked on both edges of ref_clk, so a reference at half
+    the FB frequency is in lock (no frequency error: up/dn widths stay constant and both
+    flops fire once per FB period). With ref_dbl = 0 the same reference is too slow and
+    dn pulses dominate. A ref_clk duty-cycle error shows up as alternating phase errors."""
+    await reset(dut)
+    n = 20  # FB = 50 MHz
+    await set_cfg(dut, n)
+    tref = 2 * n * T_CKV_PS  # 25 MHz reference
+    clk = cocotb.start_soon(Clock(dut.ref_clk, tref, unit="ps").start())
+    await Timer(500, unit="ns")
+    # ref_dbl = 0: f_ref = f_fb / 2 -> dn high most of the time
+    t0 = now_ps()
+    hi = 0
+    for _ in range(400):
+        await Timer(97, unit="ps")
+        hi += int(dut.dn.value) - int(dut.up.value)
+    assert hi > 200, f"ref_dbl=0: dn should dominate ({hi})"
+    dut.ref_dbl.value = 1
+    await Timer(500, unit="ns")
+    cnt = ToggleCounter([("up", dut.up), ("dn", dut.dn)])
+    t0 = now_ps()
+    wu = await pulse_widths(dut.up, 16)
+    wd = await pulse_widths(dut.dn, 16)
+    c = cnt.stop()
+    nper = (now_ps() - t0) / (n * T_CKV_PS)
+    # the up and dn flops each fire once per FB period
+    assert abs(c["up"] / 2 - c["dn"] / 2) <= 2 and abs(c["up"] / 2 - nper) <= 3, f"{c} in {nper:.1f} periods"
+    # in lock: no drift (constant widths); the 50 % duty Clock gives equal spacing
+    assert max(wu) - min(wu) <= 2 and max(wd) - min(wd) <= 2, f"up {wu} dn {wd}"
+    dut._log.info(f"ref_dbl=1, f_ref = f_fb/2: up {wu[0]} ps, dn {wd[0]} ps every FB period")
+    clk.kill()
+    # 45 % duty: the PFD events from the falling edges move by 0.05 T_ref = 2 ns relative
+    # to those from the rising edges -> the up-vs-dn edge offset alternates by 2 ns
+    async def ref45():
+        while True:
+            dut.ref_clk.value = 1
+            await Timer(tref * 45 // 100, unit="ps")
+            dut.ref_clk.value = 0
+            await Timer(tref * 55 // 100, unit="ps")
+
+    async def rises(sig, k, out):
+        for _ in range(k):
+            await RisingEdge(sig)
+            out.append(now_ps())
+
+    clk = cocotb.start_soon(ref45())
+    await Timer(500, unit="ns")
+    tu, td = [], []
+    ju = cocotb.start_soon(rises(dut.up, 12, tu))
+    await rises(dut.dn, 14, td)
+    await ju
+    err = [u - min(td, key=lambda d: abs(d - u)) for u in tu]
+    swing = max(err) - min(err)
+    assert abs(swing - tref * 5 // 100) <= 100, f"up-dn offsets {err} ps"
+    dut._log.info(f"ref_dbl=1, 45 % duty: phase error alternates by {swing} ps")
+    clk.kill()
+    dut.ref_clk.value = 0
+    dut.ref_dbl.value = 0
 
 
 @cocotb.test()
@@ -366,15 +444,21 @@ async def test_force(dut):
         for _ in range(500):  # 2 us at random sampling points
             await Timer(random.randint(1, 8000) + random.choice([137, 391, 613]), unit="ps")
             assert (int(dut.up.value), int(dut.dn.value)) == exp, f"force_up={fu} force_dn={fd}"
+            assert (int(dut.up_mon.value), int(dut.dn_mon.value)) == exp, "up_mon / dn_mon"
         # dividers unaffected: FB period and ck_mon period exact
         assert await fb_periods(dut, 3) == [n] * 3
         assert await mon_period(dut.ck_mon) == 512 * T_CKV_PS
-    dut.force_up.value = 0
+    # monitors off: up_mon / dn_mon static 0
     dut.force_dn.value = 0
-    # PFD active again: ref slower than FB -> dn pulses
+    dut.mon_en.value = 0
+    await Timer(3, unit="ns")
+    assert (int(dut.up.value), int(dut.up_mon.value), int(dut.dn_mon.value)) == (1, 0, 0)
+    dut.mon_en.value = 1
+    dut.force_up.value = 0
+    # PFD active again: ref slower than FB -> dn pulses (also on dn_mon)
     for _ in range(3):
-        await with_timeout(RisingEdge(dut.dn), 200, "ns")
-        await with_timeout(FallingEdge(dut.dn), 200, "ns")
+        await with_timeout(RisingEdge(dut.dn_mon), 200, "ns")
+        await with_timeout(FallingEdge(dut.dn_mon), 200, "ns")
 
 
 # ---------------------------------------------------------------------------

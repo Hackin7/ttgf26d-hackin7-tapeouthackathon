@@ -20,7 +20,7 @@
  *            Sigma-delta modulator + config register.
  *   hck    : ckv/2 (<= 375 MHz), only running while a clock channel or the monitor is
  *            enabled. Clock-channel counters, SYNC, CK_MON counter.
- *   ref_clk: reference, only used by the PFD.
+ *   ref_clk: reference, only used by the PFD (directly, or doubled: ref_dbl).
  *
  * Feedback division per frame k (in ckv cycles): N_k = n_int + y_k (y_k = MASH output)
  *   f_vco = 2 * f_ref * (n_int + n_frac / 2^16)        (locked, fractional)
@@ -39,15 +39,19 @@
  * cfg_toggle changes (2-flop resync). The clock-channel settings are quasi-static
  * (see hackin7_pll_clkgen); ch_sync is a toggle, resynchronized in the hck domain.
  *
- * PFD: explicit gf180mcu_as_sc_mcu7t3v3 cells (instances u_pfd_*, keep / dont_touch);
- * behavioral equivalent with a 250 ps reset delay for simulation (`define SIM).
- * up / dn are the Q outputs of the two PFD flops (no gate after them). force_up /
- * force_dn act on the asynchronous set / clear pins of these flops (open-loop mode).
+ * PFD: explicit gf180mcu_as_sc_mcu7t3v3 cells (instances u_pfd_*, keep / dont_touch),
+ * simulated from the generated cell models (test/gf180mcu_as_sc_mcu7t3v3_cells.v).
+ * up / dn are the Q outputs of the two PFD flops. force_up / force_dn act on the
+ * asynchronous set / clear pins of these flops (open-loop mode). pfd_dly selects the
+ * reset delay (the time both outputs are high at lock), ref_dbl clocks the up flop on
+ * both reference edges (f_pfd = 2 f_ref).
  */
 
 `default_nettype none
-`ifdef SIM
-`timescale 1ns / 1ps
+`ifdef USE_POWER_PINS
+`define HACKIN7_PWR .VPW(VSS), .VNW(VDD), .VDD(VDD), .VSS(VSS),
+`else
+`define HACKIN7_PWR
 `endif
 
 module hackin7_pll_dig (
@@ -65,6 +69,8 @@ module hackin7_pll_dig (
     input  wire        cfg_toggle,  // toggles on every config change (resynchronized into fbclk domain)
     input  wire        force_up,    // open loop: up = 1, dn = 0 (both force bits: up = dn = 0)
     input  wire        force_dn,    // open loop: up = 0, dn = 1
+    input  wire        ref_dbl,     // 1: PFD reference = both edges of ref_clk (f_pfd = 2 f_ref)
+    input  wire [1:0]  pfd_dly,     // PFD reset delay: 0 shortest, 1..3 = +1 / +3 / +5 buffers
     input  wire [3:0]  ch_en,       // clock channel enable          (quasi-static, 0->1 applied at SYNC)
     input  wire [3:0]  ch_half,     // +1/2 ckv cycle delay          (quasi-static)
     input  wire [11:0] ch_k,        // {K3, K2, K1, K0}: f_ch = f_ckv / 2^K  (quasi-static)
@@ -75,7 +81,9 @@ module hackin7_pll_dig (
     output wire        dn,          // PFD down (to charge pump, lowers f_vco), PFD flop Q
     output wire [3:0]  ch_out,      // clock channel outputs
     output wire        ck_mon,      // f_ckv / 512 = f_vco / 1024 (while mon_en = 1)
-    output wire        fb_mon       // feedback clock / 2          (while mon_en = 1)
+    output wire        fb_mon,      // feedback clock / 2          (while mon_en = 1)
+    output wire        up_mon,      // copies of up / dn for an output pin (while mon_en = 1)
+    output wire        dn_mon
 );
 
   // ---------------------------------------------------------------------------
@@ -150,100 +158,71 @@ module hackin7_pll_dig (
   );
 
   // ---------------------------------------------------------------------------
-  // PFD (tri-state, ref_clk -> up, fb_rt -> dn, common reset with delay)
+  // Reference doubler (ref_dbl = 1): ref2 = ref_clk XOR (ref_clk delayed by 3 buffers),
+  // a ~0.5 ns pulse after every edge of ref_clk, so the up flop sees two rising edges
+  // per reference period. The duty cycle of ref_clk then sets the spacing of the PFD
+  // edges (a duty-cycle error gives a spur at f_ref).
+  // ---------------------------------------------------------------------------
+  wire ref_d1, ref_d2, ref_d3, ref_d3b;   // delay chain
+  wire ref2;                              // doubled reference (pulses)
+  wire ref_pfd;                           // clock of the up flop
+
+  // ---------------------------------------------------------------------------
+  // PFD (tri-state, ref_pfd -> up, fb_rt -> dn, common reset with selectable delay)
   //   up/dn flops: D = 1, async clear RN, async preset SN; up / dn = flop Q outputs
-  //   pfd_rstn = ~(up & dn) delayed by two buffers (anti dead-zone pulse, both
-  //   outputs high for ~nand + 2 buffers + nor2b + RN->Q at lock)
+  //   r0 = ~(up & dn); taps r1 / r3 / r5 = r0 after 1 / 3 / 5 buffers
+  //   rstn = r0 | (s1 & r1) | (s3 & r3) | (s5 & r5)   (s* one-hot from pfd_dly = 1 / 2 / 3)
+  //     -> the reset asserts when the slowest selected tap falls and releases as soon
+  //        as r0 rises. pfd_dly = 0: nand2 -> nor2 -> nor2 -> RN (shortest).
   //   open-loop force (static) through the async pins:
-  //     up flop: RN = pfd_rstn & ~force_dn   SN = ~(force_up & ~force_dn)
-  //     dn flop: RN = pfd_rstn & ~force_up   SN = ~(force_dn & ~force_up)
+  //     up flop: RN = rstn & ~force_dn   SN = ~(force_up & ~force_dn)
+  //     dn flop: RN = rstn & ~force_up   SN = ~(force_dn & ~force_up)
   //   force_up only: up = 1 (set), dn = 0 (clear); force_dn only: the opposite;
   //   both: up = dn = 0 (both cleared, no set). Never set and clear on one flop
   //   statically.
   // ---------------------------------------------------------------------------
-  wire pfd_r0;             // ~(up & dn)
-  wire pfd_r1;             // after the first delay buffer
-  wire pfd_rstn;           // PFD reset (active low)
-  wire rn_up, sn_up;       // async clear / preset of the up flop
-  wire rn_dn, sn_dn;       // async clear / preset of the dn flop
+  wire pfd_r0, pfd_r1, pfd_r2, pfd_r3, pfd_r4, pfd_r5;   // ~(up & dn) and its delayed taps
+  wire pfd_t1, pfd_t3, pfd_t5;   // ~(s & tap)
+  wire pfd_x;                    // (s1 & r1) | (s3 & r3) | (s5 & r5)
+  wire pfd_rst;                  // ~rstn = ~(r0 | x)
+  wire rn_up, sn_up;             // async clear / preset of the up flop
+  wire rn_dn, sn_dn;             // async clear / preset of the dn flop
+  wire s1 = (pfd_dly == 2'd1);
+  wire s3 = (pfd_dly == 2'd2);
+  wire s5 = (pfd_dly == 2'd3);
 
-`ifdef SIM
-  assign rn_up = pfd_rstn & ~force_dn;
-  assign sn_up = force_dn | ~force_up;
-  assign rn_dn = pfd_rstn & ~force_up;
-  assign sn_dn = force_up | ~force_dn;
-  assign pfd_r0 = ~(up & dn);
-  assign pfd_r1 = pfd_r0;
-  assign #(0.25) pfd_rstn = pfd_r1;     // nand + 2 buffers + nor2b + RN->Q ~ 250 ps
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__buff_2 u_pfd_db0 (`HACKIN7_PWR .A(ref_clk), .Y(ref_d1));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__buff_2 u_pfd_db1 (`HACKIN7_PWR .A(ref_d1), .Y(ref_d2));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__buff_2 u_pfd_db2 (`HACKIN7_PWR .A(ref_d2), .Y(ref_d3));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__inv_2  u_pfd_dbi (`HACKIN7_PWR .A(ref_d3), .Y(ref_d3b));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__xnor2_2 u_pfd_dbx (`HACKIN7_PWR .A(ref_clk), .B(ref_d3b), .Y(ref2));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__mux2_2 u_pfd_dbm (`HACKIN7_PWR .A(ref_clk), .B(ref2), .S(ref_dbl), .Y(ref_pfd));
 
-  hackin7_pll_sim_dfsr1 u_pfd_up (.clk(ref_clk), .rn(rn_up), .sn(sn_up), .q(up));
-  hackin7_pll_sim_dfsr1 u_pfd_dn (.clk(fb_rt),   .rn(rn_dn), .sn(sn_dn), .q(dn));
-`else
-  (* keep *)
-  gf180mcu_as_sc_mcu7t3v3__dfsrtp_2 u_pfd_up (
-`ifdef USE_POWER_PINS
-      .VPW(VSS), .VNW(VDD), .VDD(VDD), .VSS(VSS),
-`endif
-      .CLK(ref_clk), .D(1'b1), .RN(rn_up), .SN(sn_up), .Q(up)
-  );
-  (* keep *)
-  gf180mcu_as_sc_mcu7t3v3__dfsrtp_2 u_pfd_dn (
-`ifdef USE_POWER_PINS
-      .VPW(VSS), .VNW(VDD), .VDD(VDD), .VSS(VSS),
-`endif
-      .CLK(fb_rt), .D(1'b1), .RN(rn_dn), .SN(sn_dn), .Q(dn)
-  );
-  (* keep *)
-  gf180mcu_as_sc_mcu7t3v3__nand2_2 u_pfd_nand (
-`ifdef USE_POWER_PINS
-      .VPW(VSS), .VNW(VDD), .VDD(VDD), .VSS(VSS),
-`endif
-      .A(up), .B(dn), .Y(pfd_r0)
-  );
-  (* keep *)
-  gf180mcu_as_sc_mcu7t3v3__buff_2 u_pfd_dly0 (
-`ifdef USE_POWER_PINS
-      .VPW(VSS), .VNW(VDD), .VDD(VDD), .VSS(VSS),
-`endif
-      .A(pfd_r0), .Y(pfd_r1)
-  );
-  (* keep *)
-  gf180mcu_as_sc_mcu7t3v3__buff_2 u_pfd_dly1 (
-`ifdef USE_POWER_PINS
-      .VPW(VSS), .VNW(VDD), .VDD(VDD), .VSS(VSS),
-`endif
-      .A(pfd_r1), .Y(pfd_rstn)
-  );
-  // nor2b: Y = A & ~B      nand2b: Y = A | ~B
-  (* keep *)
-  gf180mcu_as_sc_mcu7t3v3__nor2b_2 u_pfd_rnu (
-`ifdef USE_POWER_PINS
-      .VPW(VSS), .VNW(VDD), .VDD(VDD), .VSS(VSS),
-`endif
-      .A(pfd_rstn), .B(force_dn), .Y(rn_up)
-  );
-  (* keep *)
-  gf180mcu_as_sc_mcu7t3v3__nand2b_2 u_pfd_snu (
-`ifdef USE_POWER_PINS
-      .VPW(VSS), .VNW(VDD), .VDD(VDD), .VSS(VSS),
-`endif
-      .A(force_dn), .B(force_up), .Y(sn_up)
-  );
-  (* keep *)
-  gf180mcu_as_sc_mcu7t3v3__nor2b_2 u_pfd_rnd (
-`ifdef USE_POWER_PINS
-      .VPW(VSS), .VNW(VDD), .VDD(VDD), .VSS(VSS),
-`endif
-      .A(pfd_rstn), .B(force_up), .Y(rn_dn)
-  );
-  (* keep *)
-  gf180mcu_as_sc_mcu7t3v3__nand2b_2 u_pfd_snd (
-`ifdef USE_POWER_PINS
-      .VPW(VSS), .VNW(VDD), .VDD(VDD), .VSS(VSS),
-`endif
-      .A(force_up), .B(force_dn), .Y(sn_dn)
-  );
-`endif
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__dfsrtp_2 u_pfd_up (`HACKIN7_PWR
+      .CLK(ref_pfd), .D(1'b1), .RN(rn_up), .SN(sn_up), .Q(up));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__dfsrtp_2 u_pfd_dn (`HACKIN7_PWR
+      .CLK(fb_rt), .D(1'b1), .RN(rn_dn), .SN(sn_dn), .Q(dn));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__nand2_2 u_pfd_nand (`HACKIN7_PWR .A(up), .B(dn), .Y(pfd_r0));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__buff_2 u_pfd_dly0 (`HACKIN7_PWR .A(pfd_r0), .Y(pfd_r1));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__buff_2 u_pfd_dly1 (`HACKIN7_PWR .A(pfd_r1), .Y(pfd_r2));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__buff_2 u_pfd_dly2 (`HACKIN7_PWR .A(pfd_r2), .Y(pfd_r3));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__buff_2 u_pfd_dly3 (`HACKIN7_PWR .A(pfd_r3), .Y(pfd_r4));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__buff_2 u_pfd_dly4 (`HACKIN7_PWR .A(pfd_r4), .Y(pfd_r5));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__nand2_2 u_pfd_tap1 (`HACKIN7_PWR .A(s1), .B(pfd_r1), .Y(pfd_t1));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__nand2_2 u_pfd_tap3 (`HACKIN7_PWR .A(s3), .B(pfd_r3), .Y(pfd_t3));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__nand2_2 u_pfd_tap5 (`HACKIN7_PWR .A(s5), .B(pfd_r5), .Y(pfd_t5));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__nand3_2 u_pfd_tor (`HACKIN7_PWR
+      .A(pfd_t1), .B(pfd_t3), .C(pfd_t5), .Y(pfd_x));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__nor2_2 u_pfd_rst (`HACKIN7_PWR .A(pfd_r0), .B(pfd_x), .Y(pfd_rst));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__nor2_2 u_pfd_rnu (`HACKIN7_PWR .A(pfd_rst), .B(force_dn), .Y(rn_up));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__nor2_2 u_pfd_rnd (`HACKIN7_PWR .A(pfd_rst), .B(force_up), .Y(rn_dn));
+  // nand2b: Y = A | ~B
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__nand2b_2 u_pfd_snu (`HACKIN7_PWR .A(force_dn), .B(force_up), .Y(sn_up));
+  (* keep *) gf180mcu_as_sc_mcu7t3v3__nand2b_2 u_pfd_snd (`HACKIN7_PWR .A(force_up), .B(force_dn), .Y(sn_dn));
+
+  // up / dn monitor copies (gated, so they are static while the monitors are off)
+  assign up_mon = up & mon_en;
+  assign dn_mon = dn & mon_en;
 
   // ---------------------------------------------------------------------------
   // Clock channels + CK_MON (ckv and hck domains)
@@ -690,27 +669,4 @@ module hackin7_pll_chan (
   assign out = rst_v_n & (k0 ? o_0 : o_k);
 endmodule
 
-
-`ifdef SIM
-// =============================================================================
-// Simulation model of gf180mcu_as_sc_mcu7t3v3__dfsrtp_2 with D = 1 (PFD flops):
-// level-sensitive async clear (RN, dominant) and preset (SN), rising-edge clock.
-// =============================================================================
-/* verilator lint_off MULTIDRIVEN */
-/* verilator lint_off SYNCASYNCNET */
-module hackin7_pll_sim_dfsr1 (
-    input  wire clk,
-    input  wire rn,
-    input  wire sn,
-    output reg  q
-);
-  initial q = 1'b0;
-  always @(posedge clk)
-    if (rn && sn) q <= 1'b1;
-  always @(rn or sn)
-    if (!rn)      q <= 1'b0;
-    else if (!sn) q <= 1'b1;
-endmodule
-/* verilator lint_on SYNCASYNCNET */
-/* verilator lint_on MULTIDRIVEN */
-`endif
+`undef HACKIN7_PWR
