@@ -26,8 +26,6 @@ dynamics and jitter. Silicon measurements will replace them. The source of every
   * PFD reset delay, charge-pump offset current, reference doubler
   * VCO frequency clamp that can be switched off for overclocking
 * Four **pin-selectable loop presets** for f_pfd from 4 MHz to 50 MHz
-* Estimated integrated jitter (linear model with simulated noise sources, 12 kHz to 20 MHz, see 5.3):
-  @@FEATURE_JITTER@@
 * **Four clock outputs**, each with:
   * an independent divider: f_vco / 2 to f_vco / 256 (divide by 2^(K+1), K = 0 to 7)
   * a programmable phase offset with a resolution of one VCO period (1.25 ns at 800 MHz)
@@ -204,10 +202,6 @@ point with ICP = 15; with ICP = 7 the clamp holds Vc about 0.17 V higher and the
 | frequency resolution | 2 * f_pfd / 2^16, f_pfd = 25 MHz | | 763 | | Hz | DES |
 | modulator output range y_k | order 1 / 2 / 3 | | 0..1 / -1..2 / -3..4 | | | DES |
 
-#### Closed-loop performance
-
-@@DS_CLOSED_LOOP@@
-
 #### Output channels
 
 | parameter | conditions | min | typ | max | unit | source |
@@ -257,13 +251,6 @@ two-sample glitch filter. The device never stretches the clock.
 
 *Figure 1. VCO frequency versus control voltage, post-layout, typical corner. The diamonds mark the highest
 frequency of each band, set by the Vc clamp.*
-
-![Phase noise](images/phase_noise.png)
-
-*Figure 2. Simulated phase noise at f_vco = 800 MHz: the default integer-N preset at f_pfd = 25 MHz, and a wide
-integer-N setting with the reference doubler (f_pfd = 50 MHz), with the contribution of each noise source.*
-
-@@DS_LOCK_FIG@@
 
 ## 6 Detailed description
 
@@ -657,7 +644,8 @@ Pin mode: bits 3:1 = 0, 1, 0 (MON_EN only).
 4. **Choose the mode.** If N_FRAC = 0, use SDM_ORDER = 0 (integer-N). Otherwise use SDM_ORDER = 3, and try
    DITHER = 1 or CP_OFFSET if spurs appear.
 5. **Choose the loop.** For integer-N, the preset for your f_pfd (6.3.3) is the low-jitter choice. For
-   fractional-N, use a narrow loop: @@DS_FRAC_ADVICE@@ `analog/sim/loop_model.py` gives the bandwidth and phase
+   fractional-N, use a narrow loop: LOOP_A = 0x30 (ICP = 2.5 uA, R1 = 40 kOhm, R3 in the filter) gives about 340 kHz
+   at f_pfd = 25 MHz with 56 deg phase margin. `analog/sim/loop_model.py` gives the bandwidth and phase
    margin of any setting; aim for 45 to 60 deg.
 6. **Choose the output dividers.** f_CHn = f_vco / 2^(K+1). Keep outputs that leave the chip at or below 50 MHz.
 7. **Choose the phases.** Delay in VCO periods = 2 * (PHASE mod 2^K) + HALF.
@@ -689,7 +677,7 @@ Initialization sequence (I2C), for the example in 7.1:
 ```
 1. write 0x00 = 0x03        PLL_EN | I2C_MODE: leave pin mode first
 2. write 0x06 = 0x02        GATE = 2 (2^12 cycles, 164 us window), for faster lock indication
-3. write 0x01..0x04 = 0x0F 0x00 0x20 @@DS_FRAC_LOOP_A@@     N_INT = 15, N_FRAC = 0x2000 (commits), LOOP_A
+3. write 0x01..0x04 = 0x0F 0x00 0x20 0x30     N_INT = 15, N_FRAC = 0x2000 (commits), LOOP_A
 4. write 0x00 = 0x0F        PLL_EN | I2C_MODE | SDM_ORDER = 3 (commits)
 5. write 0x10..0x17 = 0x13 0x00 0x13 0x02 0x13 0x04 0x13 0x06    CH0..CH3: EN, K = 3, PHASE 0/2/4/6
 6. write 0x18 = 0x07        MON_EN | MULTI_OUT | SYNC
@@ -734,7 +722,7 @@ The device has **no crystal oscillator** and does not support a bare crystal:
 
 ![Tile layout](images/chip.png)
 
-*Figure 3. Layout of the 1x2 tile. The fast digital macro (bottom left, mirrored) and the analog macro (bottom
+*Figure 2. Layout of the 1x2 tile. The fast digital macro (bottom left, mirrored) and the analog macro (bottom
 right) sit side by side so that the up, dn and ckv connections are short and straight; the control logic fills the
 top.*
 

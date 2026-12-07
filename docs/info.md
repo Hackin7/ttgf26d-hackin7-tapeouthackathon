@@ -336,11 +336,8 @@ The best loop bandwidth balances the two groups. In integer-N mode there is no q
 * a typical 25 MHz crystal oscillator module as the reference,
 * the post-layout VCO gain, Kv = 635 MHz/V at 800 MHz in band 1.
 
-The jitter is integrated from 12 kHz to 20 MHz at f_vco = 800 MHz:
-
-@@JITTER_TABLE@@
-
-![phase noise](images/phase_noise.png)
+The jitter is integrated from 12 kHz to 20 MHz at f_vco = 800 MHz. The results and a phase-noise plot will be
+added here once the VCO noise simulation is finished.
 
 * A phase margin of 45 to 60 degrees is the usual target. Lower values make the loop overshoot and ring after a
   frequency change, and they raise the noise near the loop bandwidth (peaking).
@@ -512,8 +509,6 @@ point with ICP = 15; with ICP = 7 the clamp holds Vc about 0.17 V higher and the
 
 ![VCO tuning curves](images/vco_tuning.png)
 
-@@CLOSED_LOOP@@
-
 ## Layout
 
 ![tile layout](images/chip.png)
@@ -593,7 +588,7 @@ condition, Sr a repeated start and P a stop:
 ```
 S 0x60 0x00 0x03 P                               CTRL: PLL_EN | I2C_MODE (commits)
 S 0x60 0x06 0x02 P                               GATE = 2 (2^12 cycles, 164 us window at 25 MHz)
-S 0x60 0x01 0x0F 0x00 0x20 @@FRAC_LOOP_A_BYTE@@ P                N_INT = 15, N_FRAC = 0x2000 (FRAC1 commits), LOOP_A
+S 0x60 0x01 0x0F 0x00 0x20 0x30 P                N_INT = 15, N_FRAC = 0x2000 (FRAC1 commits), LOOP_A
 S 0x60 0x00 0x0F P                               CTRL: PLL_EN | I2C_MODE | SDM_ORDER = 3 (commits)
 S 0x60 0x10 0x13 0x00 0x13 0x02 0x13 0x04 0x13 0x06 P
                                                  CH0..CH3: EN, K = 3, PHASE = 0 / 2 / 4 / 6
@@ -615,7 +610,7 @@ n = f_vco / (2 * f_ref)
 frac = round((n % 1) * (1 << 16))
 i2c.writeto_mem(A, 0x06, bytes([2]))             # GATE = 2: 2^12-cycle window
 # N_INT, FRAC0, FRAC1 (commit), LOOP_A: narrow loop for fractional-N
-i2c.writeto_mem(A, 0x01, bytes([int(n), frac & 0xFF, frac >> 8, @@FRAC_LOOP_A@@]))
+i2c.writeto_mem(A, 0x01, bytes([int(n), frac & 0xFF, frac >> 8, 0x30]))
 i2c.writeto_mem(A, 0x00, bytes([0x0F]))          # PLL_EN | I2C_MODE | MASH-3, commit
 # CH0 = f_vco/16, CH1 = CH0 delayed by 1/f_vco (HALF), CH2 = f_vco/32 delayed 3 ckv cycles
 i2c.writeto_mem(A, 0x10, bytes([0x13, 0, 0x1B, 0, 0x14, 3, 0x00, 0]))
