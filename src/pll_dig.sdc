@@ -1,6 +1,7 @@
 # =============================================================================
 # pll_dig.sdc - timing constraints for the hackin7_pll_dig hard macro
-# Cells: gf180mcu_as_sc_mcu7t3v3 (3.3 V). ckv = f_vco/2 <= 750 MHz (1.333 ns).
+# Cells: gf180mcu_as_sc_mcu7t3v3 (3.3 V). ckv = f_vco/2, constrained at 714 MHz (1.40 ns,
+# f_vco 1.43 GHz): above the clamp-limited VCO maximum (~1.25 GHz typical, post-layout).
 # Only a tt library exists; the slow corner is estimated as tt x 1.5, so keep
 # >= 1/3 of the period as tt slack on the ckv / hck / pre paths.
 #
@@ -39,7 +40,7 @@ proc pll_drv_pin {net} {
     return [get_pins -of_objects [get_nets $net] -filter "direction == output"]
 }
 
-set CKV_PERIOD 1.333
+set CKV_PERIOD 1.40
 set REF_PERIOD 20.0
 
 # ----------------------------------------------------------------------------

@@ -10,7 +10,7 @@
   "GND_PIN": "VSS",
   "VDD_PIN_VOLTAGE": 3.3,
   "CLOCK_PORT": "ckv",
-  "CLOCK_PERIOD": 1.333,
+  "CLOCK_PERIOD": 1.4,
   "PNR_SDC_FILE": "dir::../../src/pll_dig.sdc",
   "SIGNOFF_SDC_FILE": "dir::../../src/pll_dig.sdc",
   "RSZ_DONT_TOUCH_RX": "u_pfd_.*",
@@ -18,10 +18,10 @@
   "DIE_AREA": [
     0,
     0,
-    220.0,
-    180.0
+    204.0,
+    185.0
   ],
-  "PL_TARGET_DENSITY_PCT": 70,
+  "PL_TARGET_DENSITY_PCT": 68,
   "FP_PIN_ORDER_CFG": "dir::pin_order.cfg",
   "FP_IO_HLAYER": "Metal3",
   "FP_IO_VLAYER": "Metal2",
@@ -35,7 +35,7 @@
   "PDN_HORIZONTAL_LAYER": "Metal3",
   "PDN_HWIDTH": 1.6,
   "PDN_HSPACING": 1.76,
-  "PDN_HPITCH": 23.52,
+  "PDN_HPITCH": 47.04,
   "PDN_HOFFSET": 8.0,
   "RUN_CTS": true,
   "GRT_ALLOW_CONGESTION": true,
