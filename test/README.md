@@ -32,17 +32,19 @@ make -B FST=
 
 This will generate `tb.vcd` instead of `tb.fst`.
 
-## pll_dig unit test
+## hackin7_pll_dig unit test
 
-The fast digital part of the PLL macro (`src/pll_dig.v`) has its own testbench with an ideal VCO clock:
+The fast digital hard macro (`src/pll_dig.v`, module `hackin7_pll_dig`) has its own testbench with an ideal
+ckv clock (feedback divider, SDM, PFD, force, clock-channel division / PHASE after SYNC / EN static):
 
 ```sh
 make -f Makefile.pll_dig
 python -m cocotb_tools.check_results results_pll_dig.xml
 ```
 
-The system test (`make`) simulates the TT top together with `src/pll_core_model.v` (pll_dig RTL + behavioral
-charge pump / loop filter / VCO). `make DUMP_ALL=1` also dumps the internals of the macro model.
+The system test (`make`) simulates the TT top together with both hard macros: `src/pll_dig.v` (RTL) and
+`pll_analog_model.v` (real-number model of `hackin7_pll_analog`: charge pump, loop filter, VCO, /2).
+`make DUMP_ALL=1` also dumps the macro internals.
 
 ## How to view the waveform file
 

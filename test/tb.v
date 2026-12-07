@@ -7,8 +7,9 @@
 module tb ();
 
   // Dump the signals to a FST file. You can view it with gtkwave or surfer.
-  // By default the internals of the pll_core model (GHz VCO clock, real-valued loop
-  // filter) are not dumped to keep tb.fst small; use "make DUMP_ALL=1" to dump everything.
+  // By default the internals of the macros (hackin7_pll_dig RTL with the ckv clock,
+  // hackin7_pll_analog model with the real-valued loop filter) are not dumped to keep
+  // tb.fst small; use "make DUMP_ALL=1" to dump everything.
   initial begin
     $dumpfile("tb.fst");
 `ifdef DUMP_ALL
@@ -39,11 +40,15 @@ module tb ();
   wire sda_line = uio_in[0] & ~(uio_oe[0] & ~uio_out[0]);
 
   // Named taps of the outputs for the cocotb test
-  wire ck_out  = uo_out[0];
+  // (uo[2..4] = FB_MON / CK_MON / REF_MON with MULTI_OUT = 0, CH1..CH3 with MULTI_OUT = 1)
+  wire ch0     = uo_out[0];
   wire lock    = uo_out[1];
   wire fb_mon  = uo_out[2];
   wire ck_mon  = uo_out[3];
   wire ref_mon = uo_out[4];
+  wire ch1     = uo_out[2];
+  wire ch2     = uo_out[3];
+  wire ch3     = uo_out[4];
 
   // Replace tt_um_example with your module name:
   tt_um_hackin7_tapeouthackathon user_project (

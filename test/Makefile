@@ -7,9 +7,10 @@ FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
 PROJECT_SOURCES = project.v
-# Simulation model of the pll_core hard macro (pll_dig RTL + pll_analog behavioral model).
-# Used for both RTL and gate-level simulation (pll_core is a black box in the GL netlist).
-MODEL_SOURCES   = pll_core_model.v pll_dig.v
+# Hard macros (black boxes in the TT netlist), simulated in RTL and GL runs alike:
+#   pll_dig    : src/pll_dig.v (synthesizable RTL, behavioral PFD with -DSIM)
+#   pll_analog : test/pll_analog_model.v (real-number behavioral model)
+MACRO_SOURCES   = $(SRC_DIR)/pll_dig.v $(PWD)/pll_analog_model.v
 
 ifneq ($(GATES),yes)
 
@@ -35,10 +36,10 @@ VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
 
 endif
 
-# pll_core macro model (RTL and GL)
-VERILOG_SOURCES += $(addprefix $(SRC_DIR)/,$(MODEL_SOURCES))
+# hard macro models (RTL and GL)
+VERILOG_SOURCES += $(MACRO_SOURCES)
 
-# make DUMP_ALL=1 : dump all signals incl. the pll_core model internals (large tb.fst)
+# make DUMP_ALL=1 : dump all signals incl. the macro model internals (large tb.fst)
 ifeq ($(DUMP_ALL),1)
 COMPILE_ARGS    += -DDUMP_ALL
 endif
