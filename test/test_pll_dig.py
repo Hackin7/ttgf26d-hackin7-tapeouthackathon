@@ -326,10 +326,7 @@ async def test_dmp_self_start(dut):
         assert forced == [(st >> i) & 1 for i in range(3)], "state not forced"
         await ClockCycles(dut.ckv, 4)
         assert not (int(dmp.a.value) and int(dmp.c.value)), f"illegal state after {st:03b}"
-        await RisingEdge(dut.pre)
-        t0 = now_ps()
-        await RisingEdge(dut.pre)
-        assert (now_ps() - t0) // T_CKV_PS in (2, 3), f"PRE period wrong after start state {st:03b}"
+        assert await mon_period(dut.pre) // T_CKV_PS in (2, 3), f"PRE period wrong after start state {st:03b}"
     # the feedback division is exact again after the disturbances
     for _ in range(4):
         await RisingEdge(dut.fb_rt)

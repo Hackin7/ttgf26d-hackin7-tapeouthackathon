@@ -17,6 +17,7 @@ R_GATE, R_TOL, R_FCNT, R_STATUS, R_CFG2, R_ID = 0x06, 0x07, 0x08, 0x0C, 0x0D, 0x
 R_CH_CFG = (0x10, 0x12, 0x14, 0x16)  # CHn_CFG   {EN, HALF, K[2:0]}
 R_CH_PH = (0x11, 0x13, 0x15, 0x17)  # CHn_PHASE  PHASE[6:0]
 R_CLKCTRL = 0x18  # {MON_EN, MULTI_OUT, SYNC}
+CHIP_ID = 0xA7  # value of the read-only ID register
 
 CTRL_PLL_EN, CTRL_I2C_MODE, CTRL_DITHER, CTRL_CP_OFFSET = 0x01, 0x02, 0x10, 0x20
 CFG2_AUTO_RECOVER, CFG2_AUTOBAND, CFG2_FORCE_UP, CFG2_FORCE_DN = 0x04, 0x08, 0x10, 0x20
@@ -248,7 +249,7 @@ async def test_i2c_registers_and_fractional(dut):
         assert not await i2c.probe(a, read=True), f"0x{a:02x} (read) must NACK"
     # register mode with the PLL off (fast simulation of the register checks)
     await i2c.write_regs(R_CTRL, [CTRL_I2C_MODE])
-    assert await i2c.read_reg(R_ID) == 0xA7
+    assert await i2c.read_reg(R_ID) == CHIP_ID
     assert int(dut.uo_out.value) & 0x20, "i2c_mode output"
     # address pins 11 -> 0x33 (sampled continuously, the pin-mode N_INT pins are unaffected)
     pins.addr = 3
@@ -257,33 +258,33 @@ async def test_i2c_registers_and_fractional(dut):
     for a in (0x30, 0x31, 0x32):
         assert not await i2c.probe(a), f"0x{a:02x} must NACK with A1 A0 = 11"
     assert await i2c.probe(0x33), "0x33 must ACK"
-    assert await i2c.read_reg(R_ID) == 0xA7
+    assert await i2c.read_reg(R_ID) == CHIP_ID
     pins.addr = 2
     pins.apply()
     await ClockCycles(dut.clk, 4)
     assert not await i2c.probe(0x33)
-    assert await I2CMaster(dut, pins, addr=0x32).read_reg(R_ID) == 0xA7
+    assert await I2CMaster(dut, pins, addr=0x32).read_reg(R_ID) == CHIP_ID
     # standard (100 kHz) and fast mode (400 kHz)
     for f_scl in (100_000, 400_000):
         slow = I2CMaster(dut, pins, f_scl)
         await slow.write_regs(R_TOL, [0x5A])
         assert await slow.read_regs(R_GATE, 2) == [16, 0x5A], f"I2C @ {f_scl} Hz"
-        assert await slow.read_reg(R_ID) == 0xA7
+        assert await slow.read_reg(R_ID) == CHIP_ID
     await i2c.write_regs(R_TOL, [4])
     assert await i2c.read_regs(R_NINT, 7) == [16, 0, 0, 0, 3, 16, 4], "reset values"
     assert await i2c.read_reg(R_CFG2) == 0x0D, "CONFIG2 reset value"
     # clock channel registers: CH0 EN, K = 4; CH1..CH3 off; CLKCTRL MON_EN = 1
-    assert await i2c.read_regs(0x10, 9) == [0x14, 0, 0, 0, 0, 0, 0, 0, CLK_MON_EN], "channel reset values"
+    assert await i2c.read_regs(R_CH_CFG[0], 9) == [0x14, 0, 0, 0, 0, 0, 0, 0, CLK_MON_EN], "channel reset values"
 
     # burst write with auto-increment + burst read back (0x04 is reserved, reads 0)
     await i2c.write_regs(R_NINT, [0x55, 0x12, 0x34, 0x56, 0xFF])
     assert await i2c.read_regs(R_NINT, 5) == [0x55, 0x12, 0x34, 0x00, 0x07]
     # channel registers: field widths, SYNC reads 0; then back to the reset values
-    await i2c.write_regs(0x10, [0xFF] * 8)
+    await i2c.write_regs(R_CH_CFG[0], [0xFF] * 8)
     await i2c.write_regs(R_CLKCTRL, [0xFE])
     nch = n_ch(dut)  # CH3 registers read 0 when only 3 channels are implemented
-    assert await i2c.read_regs(0x10, 9) == [0x1F, 0x7F] * nch + [0, 0] * (4 - nch) + [0x06]
-    await i2c.write_regs(0x10, [0x14, 0, 0, 0, 0, 0, 0, 0, CLK_MON_EN])
+    assert await i2c.read_regs(R_CH_CFG[0], 9) == [0x1F, 0x7F] * nch + [0, 0] * (4 - nch) + [0x06]
+    await i2c.write_regs(R_CH_CFG[0], [0x14, 0, 0, 0, 0, 0, 0, 0, CLK_MON_EN])
     # single writes / reads
     await i2c.write_regs(R_TOL, [9])
     assert await i2c.read_reg(R_TOL) == 9
@@ -299,9 +300,9 @@ async def test_i2c_registers_and_fractional(dut):
     await i2c.write_regs(R_CFG2, [0x0D])
     # read-only registers
     await i2c.write_regs(R_ID, [0x00])
-    assert await i2c.read_reg(R_ID) == 0xA7
+    assert await i2c.read_reg(R_ID) == CHIP_ID
     # 0x0F -> 0x10 (CH0_CFG), pointer wraps 0x1F -> 0x00, unused addresses read 0
-    assert await i2c.read_regs(R_ID, 2) == [0xA7, 0x14]
+    assert await i2c.read_regs(R_ID, 2) == [CHIP_ID, 0x14]
     assert await i2c.read_regs(0x19, 8) == [0] * 7 + [CTRL_I2C_MODE]
     # STATUS: i2c_mode set, PLL off -> no lock
     st = await i2c.read_reg(R_STATUS)
