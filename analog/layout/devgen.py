@@ -112,19 +112,19 @@ class Lib:
 
     # ------------------------------------------------------------------ MOS
     def mos(self, name, kind, w, l, nf=1, s_rail=False, d_rail=False, gd=False, sd_rail=False,
-            gate_bar=False, wf=None):
+            gate_bar=False, wf=None, height=ROW_H):
         """kind 'n' or 'p'.  s_rail: source strips to bottom rail.  d_rail: drain strips to top rail.
         sd_rail: all S/D strips to bottom rail (MOS capacitor).  gd: gate shorted to drain."""
         if wf is None:
             wf = w / nf
         wf = snap(wf)
-        assert wf <= WF_MAX + 1e-9, (name, wf)
+        assert wf <= height - RAIL - 0.79 - A0 + 1e-9, (name, wf)
         assert wf >= 0.36, (name, wf)
         ax = 0.72
         lact = snap(nf * l + (nf - 1) * 0.52 + 0.88)
         right = 0.43 if kind == "p" else 0.30
         cw = up(ax + lact + right)
-        c = Cell(self, name, cw)
+        c = Cell(self, name, cw, height)
         self._rails(c, kind)
         h = c.h
         a0, a1 = A0, snap(A0 + wf)
@@ -191,8 +191,8 @@ class Lib:
         return c
 
     # ------------------------------------------------------------------ filler
-    def filler(self, name, kind, width, taps=True):
-        c = Cell(self, name, up(width))
+    def filler(self, name, kind, width, taps=True, height=ROW_H):
+        c = Cell(self, name, up(width), height)
         self._rails(c, kind, taps)
         if kind == "n":
             c.box("nplus", 0, 0.84, c.w, c.h)
@@ -203,15 +203,15 @@ class Lib:
         return c
 
     # ------------------------------------------------------------------ resistor
-    def res(self, name, lengths, w=1.0, links=()):
-        """Up to two horizontal ppolyf_u_1k resistors in an N-row compatible cell.
+    def res(self, name, lengths, w=1.0, links=(), kind="p"):
+        """Up to two horizontal ppolyf_u_1k resistors in a row cell (P row: over Nwell).
         lengths: [l_top, l_bot].  Pins: R<i>A (left head), R<i>B (right head).
         links: pairs of pin names joined inside the cell with M1 (e.g. ('R0B','R1B'))."""
         lmax = max(lengths)
         body = lmax + 2 * 0.61            # poly length incl. contact heads
         cw = up(body + 2 * 0.40 + 2 * 0.30 + 0.6)
         c = Cell(self, name, cw)
-        self._rails(c, "n")
+        self._rails(c, kind)
         ys = [4.95, 2.55][:len(lengths)]       # resistor centre lines
         heads = {}
         for i, (ln, yc) in enumerate(zip(lengths, ys)):

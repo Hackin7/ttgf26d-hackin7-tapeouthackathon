@@ -196,7 +196,7 @@ XXO1p c a vdd vdd pfet_03v3 L=0.28u W=3u nf=1 ad=0.54p as=0.54p pd=6.36u ps=6.36
 + sb=0 sd=0 m=1
 XXO1n c a vss vss nfet_03v3 L=0.28u W=1.5u nf=1 ad=0.27p as=0.27p pd=3.36u ps=3.36u nrd=0 nrs=0 sa=0
 + sb=0 sd=0 m=1
-XXO2p out c vdd vdd pfet_03v3 L=0.28u W=8u nf=1 ad=1.44p as=1.44p pd=16.36u ps=16.36u nrd=0 nrs=0
+XXO2p out c vdd vdd pfet_03v3 L=0.28u W=8u nf=2 ad=0.72p as=1.44p pd=8.36u ps=16.72u nrd=0 nrs=0
 + sa=0 sb=0 sd=0 m=1
 XXO2n out c vss vss nfet_03v3 L=0.28u W=4u nf=1 ad=0.72p as=0.72p pd=8.36u ps=8.36u nrd=0 nrs=0 sa=0
 + sb=0 sd=0 m=1
