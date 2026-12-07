@@ -12,9 +12,10 @@ C {devices/ipin.sym} -300 -70 0 0 {name=p3 lab=enb}
 C {devices/ipin.sym} -300 -40 0 0 {name=p4 lab=icp0}
 C {devices/ipin.sym} -300 -10 0 0 {name=p5 lab=icp1}
 C {devices/ipin.sym} -300 20 0 0 {name=p6 lab=icp2}
-C {devices/ipin.sym} -300 50 0 0 {name=p7 lab=vbncp}
-C {devices/ipin.sym} -300 80 0 0 {name=p8 lab=vbpcp}
-C {devices/ipin.sym} -300 110 0 0 {name=p9 lab=vclg}
+C {devices/ipin.sym} -300 50 0 0 {name=p7 lab=clamp_dis}
+C {devices/ipin.sym} -300 80 0 0 {name=p8 lab=vbncp}
+C {devices/ipin.sym} -300 110 0 0 {name=p9 lab=vbpcp}
+C {devices/ipin.sym} -300 140 0 0 {name=p10 lab=vclg}
 C {symbols/pfet_03v3.sym} 0 -160 0 0 {name=MSWR L=0.28u W=2u nf=1 m=1 model=pfet_03v3 spiceprefix=X ad=0.36p as=0.36p pd=4.36u ps=4.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
 N 20 -190 20 -210 {lab=vdd}
 C {devices/lab_pin.sym} 20 -210 3 0 {name=l1 sig_type=std_logic lab=vdd}
@@ -260,57 +261,66 @@ N 820 410 820 430 {lab=vss}
 C {devices/lab_pin.sym} 820 430 1 0 {name=l107 sig_type=std_logic lab=vss}
 N 820 380 840 380 {lab=vss}
 C {devices/lab_pin.sym} 840 380 0 1 {name=l108 sig_type=std_logic lab=vss}
-C {symbols/pfet_03v3.sym} 1000 380 0 0 {name=XI0p L=0.28u W=1u nf=1 m=1 model=pfet_03v3 spiceprefix=X ad=0.18p as=0.18p pd=2.36u ps=2.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
-N 1020 350 1020 330 {lab=vdd}
-C {devices/lab_pin.sym} 1020 330 3 0 {name=l109 sig_type=std_logic lab=vdd}
-N 980 380 960 380 {lab=icp0}
-C {devices/lab_pin.sym} 960 380 0 0 {name=l110 sig_type=std_logic lab=icp0}
-N 1020 410 1020 430 {lab=icpb0}
-C {devices/lab_pin.sym} 1020 430 1 0 {name=l111 sig_type=std_logic lab=icpb0}
-N 1020 380 1040 380 {lab=vdd}
-C {devices/lab_pin.sym} 1040 380 0 1 {name=l112 sig_type=std_logic lab=vdd}
-C {symbols/nfet_03v3.sym} 1200 380 0 0 {name=XI0n L=0.28u W=0.5u nf=1 m=1 model=nfet_03v3 spiceprefix=X ad=0.09p as=0.09p pd=1.36u ps=1.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
-N 1220 350 1220 330 {lab=icpb0}
-C {devices/lab_pin.sym} 1220 330 3 0 {name=l113 sig_type=std_logic lab=icpb0}
+C {symbols/nfet_03v3.sym} 1000 380 0 0 {name=MCD L=0.28u W=1u nf=1 m=1 model=nfet_03v3 spiceprefix=X ad=0.18p as=0.18p pd=2.36u ps=2.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+N 1020 350 1020 330 {lab=vclg}
+C {devices/lab_pin.sym} 1020 330 3 0 {name=l109 sig_type=std_logic lab=vclg}
+N 980 380 960 380 {lab=clamp_dis}
+C {devices/lab_pin.sym} 960 380 0 0 {name=l110 sig_type=std_logic lab=clamp_dis}
+N 1020 410 1020 430 {lab=vss}
+C {devices/lab_pin.sym} 1020 430 1 0 {name=l111 sig_type=std_logic lab=vss}
+N 1020 380 1040 380 {lab=vss}
+C {devices/lab_pin.sym} 1040 380 0 1 {name=l112 sig_type=std_logic lab=vss}
+C {symbols/pfet_03v3.sym} 1200 380 0 0 {name=XI0p L=0.28u W=1u nf=1 m=1 model=pfet_03v3 spiceprefix=X ad=0.18p as=0.18p pd=2.36u ps=2.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+N 1220 350 1220 330 {lab=vdd}
+C {devices/lab_pin.sym} 1220 330 3 0 {name=l113 sig_type=std_logic lab=vdd}
 N 1180 380 1160 380 {lab=icp0}
 C {devices/lab_pin.sym} 1160 380 0 0 {name=l114 sig_type=std_logic lab=icp0}
-N 1220 410 1220 430 {lab=vss}
-C {devices/lab_pin.sym} 1220 430 1 0 {name=l115 sig_type=std_logic lab=vss}
-N 1220 380 1240 380 {lab=vss}
-C {devices/lab_pin.sym} 1240 380 0 1 {name=l116 sig_type=std_logic lab=vss}
-C {symbols/pfet_03v3.sym} 1400 380 0 0 {name=XI1p L=0.28u W=1u nf=1 m=1 model=pfet_03v3 spiceprefix=X ad=0.18p as=0.18p pd=2.36u ps=2.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
-N 1420 350 1420 330 {lab=vdd}
-C {devices/lab_pin.sym} 1420 330 3 0 {name=l117 sig_type=std_logic lab=vdd}
-N 1380 380 1360 380 {lab=icp1}
-C {devices/lab_pin.sym} 1360 380 0 0 {name=l118 sig_type=std_logic lab=icp1}
-N 1420 410 1420 430 {lab=icpb1}
-C {devices/lab_pin.sym} 1420 430 1 0 {name=l119 sig_type=std_logic lab=icpb1}
-N 1420 380 1440 380 {lab=vdd}
-C {devices/lab_pin.sym} 1440 380 0 1 {name=l120 sig_type=std_logic lab=vdd}
-C {symbols/nfet_03v3.sym} 0 560 0 0 {name=XI1n L=0.28u W=0.5u nf=1 m=1 model=nfet_03v3 spiceprefix=X ad=0.09p as=0.09p pd=1.36u ps=1.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
-N 20 530 20 510 {lab=icpb1}
-C {devices/lab_pin.sym} 20 510 3 0 {name=l121 sig_type=std_logic lab=icpb1}
+N 1220 410 1220 430 {lab=icpb0}
+C {devices/lab_pin.sym} 1220 430 1 0 {name=l115 sig_type=std_logic lab=icpb0}
+N 1220 380 1240 380 {lab=vdd}
+C {devices/lab_pin.sym} 1240 380 0 1 {name=l116 sig_type=std_logic lab=vdd}
+C {symbols/nfet_03v3.sym} 1400 380 0 0 {name=XI0n L=0.28u W=0.5u nf=1 m=1 model=nfet_03v3 spiceprefix=X ad=0.09p as=0.09p pd=1.36u ps=1.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+N 1420 350 1420 330 {lab=icpb0}
+C {devices/lab_pin.sym} 1420 330 3 0 {name=l117 sig_type=std_logic lab=icpb0}
+N 1380 380 1360 380 {lab=icp0}
+C {devices/lab_pin.sym} 1360 380 0 0 {name=l118 sig_type=std_logic lab=icp0}
+N 1420 410 1420 430 {lab=vss}
+C {devices/lab_pin.sym} 1420 430 1 0 {name=l119 sig_type=std_logic lab=vss}
+N 1420 380 1440 380 {lab=vss}
+C {devices/lab_pin.sym} 1440 380 0 1 {name=l120 sig_type=std_logic lab=vss}
+C {symbols/pfet_03v3.sym} 0 560 0 0 {name=XI1p L=0.28u W=1u nf=1 m=1 model=pfet_03v3 spiceprefix=X ad=0.18p as=0.18p pd=2.36u ps=2.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+N 20 530 20 510 {lab=vdd}
+C {devices/lab_pin.sym} 20 510 3 0 {name=l121 sig_type=std_logic lab=vdd}
 N -20 560 -40 560 {lab=icp1}
 C {devices/lab_pin.sym} -40 560 0 0 {name=l122 sig_type=std_logic lab=icp1}
-N 20 590 20 610 {lab=vss}
-C {devices/lab_pin.sym} 20 610 1 0 {name=l123 sig_type=std_logic lab=vss}
-N 20 560 40 560 {lab=vss}
-C {devices/lab_pin.sym} 40 560 0 1 {name=l124 sig_type=std_logic lab=vss}
-C {symbols/pfet_03v3.sym} 200 560 0 0 {name=XI2p L=0.28u W=1u nf=1 m=1 model=pfet_03v3 spiceprefix=X ad=0.18p as=0.18p pd=2.36u ps=2.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
-N 220 530 220 510 {lab=vdd}
-C {devices/lab_pin.sym} 220 510 3 0 {name=l125 sig_type=std_logic lab=vdd}
-N 180 560 160 560 {lab=icp2}
-C {devices/lab_pin.sym} 160 560 0 0 {name=l126 sig_type=std_logic lab=icp2}
-N 220 590 220 610 {lab=icpb2}
-C {devices/lab_pin.sym} 220 610 1 0 {name=l127 sig_type=std_logic lab=icpb2}
-N 220 560 240 560 {lab=vdd}
-C {devices/lab_pin.sym} 240 560 0 1 {name=l128 sig_type=std_logic lab=vdd}
-C {symbols/nfet_03v3.sym} 400 560 0 0 {name=XI2n L=0.28u W=0.5u nf=1 m=1 model=nfet_03v3 spiceprefix=X ad=0.09p as=0.09p pd=1.36u ps=1.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
-N 420 530 420 510 {lab=icpb2}
-C {devices/lab_pin.sym} 420 510 3 0 {name=l129 sig_type=std_logic lab=icpb2}
+N 20 590 20 610 {lab=icpb1}
+C {devices/lab_pin.sym} 20 610 1 0 {name=l123 sig_type=std_logic lab=icpb1}
+N 20 560 40 560 {lab=vdd}
+C {devices/lab_pin.sym} 40 560 0 1 {name=l124 sig_type=std_logic lab=vdd}
+C {symbols/nfet_03v3.sym} 200 560 0 0 {name=XI1n L=0.28u W=0.5u nf=1 m=1 model=nfet_03v3 spiceprefix=X ad=0.09p as=0.09p pd=1.36u ps=1.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+N 220 530 220 510 {lab=icpb1}
+C {devices/lab_pin.sym} 220 510 3 0 {name=l125 sig_type=std_logic lab=icpb1}
+N 180 560 160 560 {lab=icp1}
+C {devices/lab_pin.sym} 160 560 0 0 {name=l126 sig_type=std_logic lab=icp1}
+N 220 590 220 610 {lab=vss}
+C {devices/lab_pin.sym} 220 610 1 0 {name=l127 sig_type=std_logic lab=vss}
+N 220 560 240 560 {lab=vss}
+C {devices/lab_pin.sym} 240 560 0 1 {name=l128 sig_type=std_logic lab=vss}
+C {symbols/pfet_03v3.sym} 400 560 0 0 {name=XI2p L=0.28u W=1u nf=1 m=1 model=pfet_03v3 spiceprefix=X ad=0.18p as=0.18p pd=2.36u ps=2.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+N 420 530 420 510 {lab=vdd}
+C {devices/lab_pin.sym} 420 510 3 0 {name=l129 sig_type=std_logic lab=vdd}
 N 380 560 360 560 {lab=icp2}
 C {devices/lab_pin.sym} 360 560 0 0 {name=l130 sig_type=std_logic lab=icp2}
-N 420 590 420 610 {lab=vss}
-C {devices/lab_pin.sym} 420 610 1 0 {name=l131 sig_type=std_logic lab=vss}
-N 420 560 440 560 {lab=vss}
-C {devices/lab_pin.sym} 440 560 0 1 {name=l132 sig_type=std_logic lab=vss}
+N 420 590 420 610 {lab=icpb2}
+C {devices/lab_pin.sym} 420 610 1 0 {name=l131 sig_type=std_logic lab=icpb2}
+N 420 560 440 560 {lab=vdd}
+C {devices/lab_pin.sym} 440 560 0 1 {name=l132 sig_type=std_logic lab=vdd}
+C {symbols/nfet_03v3.sym} 600 560 0 0 {name=XI2n L=0.28u W=0.5u nf=1 m=1 model=nfet_03v3 spiceprefix=X ad=0.09p as=0.09p pd=1.36u ps=1.36u nrd=0 nrs=0 sa=0 sb=0 sd=0}
+N 620 530 620 510 {lab=icpb2}
+C {devices/lab_pin.sym} 620 510 3 0 {name=l133 sig_type=std_logic lab=icpb2}
+N 580 560 560 560 {lab=icp2}
+C {devices/lab_pin.sym} 560 560 0 0 {name=l134 sig_type=std_logic lab=icp2}
+N 620 590 620 610 {lab=vss}
+C {devices/lab_pin.sym} 620 610 1 0 {name=l135 sig_type=std_logic lab=vss}
+N 620 560 640 560 {lab=vss}
+C {devices/lab_pin.sym} 640 560 0 1 {name=l136 sig_type=std_logic lab=vss}

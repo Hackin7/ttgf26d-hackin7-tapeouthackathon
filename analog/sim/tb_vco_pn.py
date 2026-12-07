@@ -40,8 +40,8 @@ LIB = os.path.join(HERE, '..', 'spice', 'pll_analog.spice')
 KT = 1.380649e-23 * 300.15
 NT = 5e-12                      # noise sample interval: white up to ~1/(2 NT) = 100 GHz
 DEV = re.compile(r'^(XM\w+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+([np]fet_03v3)\b(.*)$')
-NOISY = {'vco_dcell': ('XM1', 'XM2', 'XMT', 'XMLpa', 'XMLpb', 'XMLna', 'XMLnb'),
-         'vco_bias': ('XMB1', 'XMB2')}
+NOISY = {'vco_dcell': ('XM1', 'XM2', 'XMT', 'XMLpa', 'XMLpf', 'XMLpc', 'XMLna', 'XMLnf', 'XMLnc'),
+         'vco_bias': ('XMB1f', 'XMB1c', 'XMB2')}
 
 
 def subckts():
@@ -56,7 +56,7 @@ def bench(vsg, band, body):
 Vdd vdd 0 3.3
 Vc vc 0 {3.3 - vsg}
 {bits(["b0", "b1"], band, 3.3)}Venb enb 0 0
-XV vdd 0 vc b0 b1 enb p0 n0 vbn vco
+XV vdd 0 vc vc b0 b1 enb p0 n0 vbn vco
 {body}"""
 
 

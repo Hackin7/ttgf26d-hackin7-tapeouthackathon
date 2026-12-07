@@ -142,31 +142,39 @@ def dcell_n(x):
 
 def dcell_p(x):
     p = f"XVCO/X{x}/"
-    return [p + k for k in ("MLpb", "MLpa", "MLna", "MLnb")]
+    return [p + k for k in ("MLpc", "MLpf", "MLpa", "MLna", "MLnf", "MLnc")]
 
 
 RB = [f"XCPB/RB{k}" for k in range(8)]
+R1 = [("R", ["XLF/R100", "XLF/R110"]), ("R", ["XLF/R120"]), ("R", ["XLF/R130", "XLF/R131"]),
+      ("R", ["XLF/R140", "XLF/R141"]), ("R", ["XLF/R150", "XLF/R151"]), ("R", ["XLF/R152", "XLF/R153"])]
+LF_N = [f"XLF/{k}{i}n" for i in range(6) for k in ("XS", "MT")] + [f"XLF/{k}n" for k in ("XR3", "MR3", "XDP", "MDA", "MDB")]
+LF_P = [f"XLF/{k}{i}p" for i in range(6) for k in ("XS", "MT")] + [f"XLF/{k}p" for k in ("XR3", "MR3", "XDP", "MDA", "MDB")]
 # VCO stages: X0 (row 0, left) -> X1 (row 0, right) -> X2 (row 2, right) -> X3 (row 2, left) -> X0
 # PMOS loads sit in the P row between them, centred on their stage (x = 22.96 / 83.44).
 XL, XR = 22.96, 83.44
 ROWS = [  # bottom -> top; kinds alternate n, p, n, ...; the last main row must be 'n'
     ("n", dcell_n(0) + ["XVCO/XB/MB2", "XVCO/XB/MBEN"] + [65.92] + dcell_n(1)),
-    ("p", [("R", RB[0:2]), XL] + dcell_p(0) + ["XVCO/XB/MB1", "XD2S/MPT", "XD2S/MPA", "XD2S/MPB",
-                                               "XD2S/XO1p", "XD2S/XO2p", ("R", ["XLF/R30", "XLF/R31"])]
+    ("p", [("R", RB[0:2]), XL] + dcell_p(0) + ["XVCO/XB/MB1f", "XVCO/XB/MB1c", "XD2S/MPT", "XD2S/MPA", "XD2S/MPB",
+                                               "XD2S/XO1p", "XD2S/XO2p"]
      + [XR] + dcell_p(1) + [("R", RB[2:4])]),
     ("n", dcell_n(3) + ["XD2S/MNB", "XD2S/MNA", "XD2S/MENA", "XD2S/XO1n", "XD2S/XO2n"] + dcell_n(2)),
-    ("p", [("R", RB[4:6]), XL] + dcell_p(3) + ["XEN1p", "XEN2p", "XLF/MRSTA", "XLF/MRSTB"]
+    ("p", [("R", RB[4:6]), XL] + dcell_p(3) + ["XEN1p", "XEN2p", "XLF/MRSTA", "XLF/MRSTB", "XLF/MRSTC"]
      + [f"XCPB/{k}" for k in ("XI0p", "XI1p", "XI2p", "MP0", "MOFF4", "MPCL", "MSWR")]
      + [XR] + dcell_p(2) + [("R", RB[6:8])]),
-    ("n", ["XEN1n", "XEN2n", "XLF/MCL"] + [f"XCP/{k}" for k in (
-        "XU1n", "XU2n", "XD1n", "XD2n", "MNSW2", "MNSW1", "MNS", "MNO", "MNOSW", "MUT", "MU1", "MU2")]
+    ("n", ["XEN1n", "XEN2n", "XLF/MCL", "XLF/MCL2", "XCPB/MCD"] + [f"XCP/{k}" for k in (
+        "XU1n", "XU2n", "XD1n", "XD2n", "MNSW2", "MNSW1", "MNS", "MNSH", "MNO0", "MNOSW0", "MNO1", "MNOSW1",
+        "XH1n", "MHN1", "MHN3", "MHP1")]
      + [f"XCPB/{k}" for k in ("XI0n", "XI1n", "XI2n", "MOFF1", "MNCP", "MNP")]),
-    ("p", [f"XCP/{k}" for k in ("XU1p", "XU2p", "XD1p", "XD2p", "MPSW2", "MPSW1", "MPS", "MPU1", "MPU2")]
-     + [("R", ["XLF/R10", "XLF/R11"]), ("R", ["XLF/R12", "XLF/R13"])]
-     + [f"XCPB/{k}" for k in ("MPP", "MOFF3", "MPU0", "MPS1", "MPU1", "MPS2", "MPU2", "MPS4", "MPU4")]),
-    ("n", [f"XDIV/{k}" for k in ("MN1", "MN2", "MN3", "MN4", "MN5", "XB1n", "XB2n")]
+    ("p", [f"XCP/{k}" for k in ("XU1p", "XU2p", "XD1p", "XD2p", "MPSW2", "MPSW1", "MPS", "MPSH",
+                                "XH1p", "MHN2", "MHP2", "MHP3", "MPU1", "MPU2")]
+     + [f"XCPB/{k}" for k in ("MPP", "MOFF3", "MPU0", "MPS1", "MPU1", "MPS2")]),
+    ("n", [f"XCP/{k}" for k in ("MU1", "MU2", "MUT", "MUTH")] + LF_N
      + [f"XCPB/{k}" for k in ("MOFF2", "MNR", "MNM", "MD2", "MD1")]),
-    ("p", [f"XDIV/{k}" for k in ("MP1", "MP2", "MP3", "MP4", "XB1p", "XB2p")]),
+    ("p", [f"XCPB/{k}" for k in ("MPU2", "MPS4", "MPU4")] + LF_P + [("R", ["XLF/R30", "XLF/R31"])]
+     + [f"XDIV/{k}" for k in ("MP1", "MP2", "MP3", "MP4", "XB1p", "XB2p")]),
+    ("n", [f"XDIV/{k}" for k in ("MN1", "MN2", "MN3", "MN4", "MN5", "XB1n", "XB2n")]),
+    ("p", R1),
     ("n", []),    # supply decoupling only
 ]
 
@@ -175,7 +183,7 @@ CAP_ROWS = [
     [("XLF/MC1", 5), ("XLF/MC1", 5)],
     [("XLF/MC1", 5), ("XLF/MC1", 5)],
     [("XLF/MC1", 5), ("XLF/MC1", 5)],
-    [("XLF/MC2", 5), ("XLF/MC1", 4), ("XLF/MC3", 1, 4.0)],
+    [("XLF/MC2", 1), ("XLF/MC1", 4), ("XLF/MC1", 4), ("XLF/MC3", 1, 4.0)],
 ]
 
 
@@ -330,10 +338,13 @@ def via_array(cell, li, box, size=0.26, space=0.36, encl=0.1):
 
 # ----------------------------------------------------------------------------- I/O pins
 PINS = {  # name: (direction, side, approx y or x)
-    "up": ("INPUT", "W", 33.0), "dn": ("INPUT", "W", 34.7), "cp_offset": ("INPUT", "W", 31.3),
-    "icp0": ("INPUT", "W", 40.0), "icp1": ("INPUT", "W", 41.7), "icp2": ("INPUT", "W", 43.4),
-    "pll_en": ("INPUT", "W", 26.0), "band0": ("INPUT", "W", 3.6), "band1": ("INPUT", "W", 5.3),
-    "ckv": ("OUTPUT", "W", 54.0),
+    "band0": ("INPUT", "W", 3.6), "band1": ("INPUT", "W", 5.3), "pll_en": ("INPUT", "W", 24.0),
+    "clamp_dis": ("INPUT", "W", 30.0), "up": ("INPUT", "W", 32.0), "dn": ("INPUT", "W", 33.7),
+    "cpoff0": ("INPUT", "W", 35.4), "cpoff1": ("INPUT", "W", 37.1), "icp3": ("INPUT", "W", 38.8),
+    "icp0": ("INPUT", "W", 40.5), "icp1": ("INPUT", "W", 42.2), "icp2": ("INPUT", "W", 43.9),
+    "rs0": ("INPUT", "W", 46.0), "rs1": ("INPUT", "W", 47.7), "rs2": ("INPUT", "W", 49.4),
+    "rs3": ("INPUT", "W", 51.1), "rs4": ("INPUT", "W", 52.8), "rs5": ("INPUT", "W", 54.5),
+    "r3byp": ("INPUT", "W", 56.2), "dual": ("INPUT", "W", 57.9), "ckv": ("OUTPUT", "W", 64.0),
 }
 
 

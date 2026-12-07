@@ -265,7 +265,8 @@ class Lib:
         joined = set()
         for a, b in links:
             ba, bb = heads[a], heads[b]
-            c.box("m1", min(ba[0], bb[0]), min(ba[1], bb[1]), max(ba[2], bb[2]), max(ba[3], bb[3]))
+            # the joined node keeps one pin (named after its first head): a tap of the string
+            c.pin(a, "m1", min(ba[0], bb[0]), min(ba[1], bb[1]), max(ba[2], bb[2]), max(ba[3], bb[3]))
             joined |= {a, b}
         for pn, bx in heads.items():
             if pn in joined:

@@ -13,7 +13,7 @@ def net(vc, band, corner='typical', temp=27, vdd=3.3, tstop=40, cload=40):
 Vdd vdd 0 {vdd}
 Vc vc 0 {vdd - vc}
 {bits(["b0", "b1"], band, vdd)}Venb enb 0 0
-XV vdd 0 vc b0 b1 enb p0 n0 vbn vco
+XV vdd 0 vc vc b0 b1 enb p0 n0 vbn vco
 XD vdd 0 p0 n0 vc enb ckv d2s
 Cl ckv 0 {cload}f
 .ic v(XV.p1)={vdd} v(XV.n1)={vdd-1}
